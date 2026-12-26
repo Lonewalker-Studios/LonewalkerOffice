@@ -91,3 +91,4 @@ desktop.ini
 .~*.tmp
 /android/keystore
 /android/app/release
+/store-screenshots
