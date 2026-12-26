@@ -20,3 +20,7 @@
     boolean isEdgeToEdgeFeatureFlagOn return true;
     boolean isEdgeToEdgeFeatureFlagOn() return true;
 }
+
+# PDFBox (via react-native-html-to-pdf) can read JPEG 2000 images through an optional library that isn't
+# bundled. PDFBox checks for it at runtime, and creating PDFs from HTML doesn't need it.
+-dontwarn com.gemalto.jp2.JP2Decoder
