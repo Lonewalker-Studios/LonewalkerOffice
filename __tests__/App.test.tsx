@@ -34,6 +34,9 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
   writeFile: (ref: string, data: string, enc: string) =>
     mockWrite(ref, data, enc),
   unlink: () => Promise.resolve(),
+  downloadFile: ({ fromUrl }: any) => ({
+    promise: Promise.resolve({ statusCode: /missing/.test(fromUrl) ? 404 : 200 }),
+  }),
 }));
 jest.mock('@react-native-documents/picker', () => ({
   pick: () => Promise.resolve([{ uri: 'file:///a.docx', name: 'a.docx' }]),
@@ -91,6 +94,13 @@ test('makes a PDF at the size the editor asks for and saves it', async () => {
     paddingLeft: 4,
   });
   expect(mockWrite).toHaveBeenCalledWith('/cache/a.pdf', 'UERG', 'base64');
+});
+
+test('downloads fonts for the editor, from safe addresses only', async () => {
+  const get = (url: string) => ask({ id: 7, method: 'get', url });
+  expect((await get('https://fonts.example/a.ttf')).value).toBe('QUJD');
+  expect((await get('https://fonts.example/missing')).error).toMatch(/404/);
+  expect((await get('file:///data/secret')).error).toMatch(/https/);
 });
 
 test('tells the editor the app version', async () => {

@@ -52,6 +52,12 @@ The home screen shows the version from each platform's own file:
 - PDF export is in the ⋮ menu on PC and phones.
 - PDFs open in a reader with zoom, search and links. "Edit as document" makes a new `.lop` project from one: text, headings, lists, tables, links and pictures. The layout is worked out from positions, so complex pages need tidying up, and text colours, drawn graphics and form fields are left out. Scanned pages come in as pictures.
 
+## Fonts
+
+**Font menu → Add fonts** takes `.ttf`, `.otf`, `.woff` and `.woff2` files, or downloads fonts from Google Fonts (the default), Bunny Fonts or your own source. Your own source can be a server that works like Google Fonts, an https address with `{name}` in it, or a link to one font or stylesheet. Added fonts stay on the device. Files only store the font's name, so another device needs the font too, but PDFs carry it with them.
+
+The page that shows your files has no network access. Downloads go through the PC or phone shell and only happen in the font window.
+
 The app icon is `icon.png`. The copies in `desktop/`, `android/` and `ios/` are made from it.
 
 A `.lop` file is a zip with `manifest.json` (kind, name, version), `content.json` (the project) and, if it began as an Office file, that file as `origin.bin`.

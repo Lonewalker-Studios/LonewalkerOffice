@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
@@ -113,6 +113,16 @@ ipcMain.handle('pdf', async (_e, name) => {
   return true;
 });
 ipcMain.handle('version', () => app.getVersion());
+/** Fonts the user asked for. The plain browser name makes Google send whole .ttf files instead of slices. */
+ipcMain.handle('get', async (_e, url) => {
+  if (!/^https:\/\//i.test(url)) throw new Error('Only https:// addresses can be used.');
+  let r;
+  try { r = await net.fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, credentials: 'omit', signal: AbortSignal.timeout(60000) }); } catch { throw new Error("The download didn't work. Check your connection and the address."); }
+  if (!r.ok) throw new Error(`The source answered with an error (${r.status}).`);
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length > 50e6) throw new Error('This file is too big.');
+  return b;
+});
 ipcMain.on('openExternal', (_e, url) => { if (/^(https?|mailto|tel):/i.test(url)) shell.openExternal(url); });
 ipcMain.on('dirty', (_e, d) => { dirty = d; win?.setDocumentEdited(d); });
 ipcMain.on('close', () => { dirty = false; win?.close(); });

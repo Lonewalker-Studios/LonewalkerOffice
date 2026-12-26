@@ -1,5 +1,6 @@
 /** What the shell around the editor provides: Electron on PC, React Native on phones, or a plain browser. */
 import { ALL_EXT } from '../formats';
+import { fontCss } from './fonts';
 import { tell } from './ui';
 import { b64ToBytes, bytesToB64 } from '../formats/xml';
 
@@ -14,6 +15,8 @@ export interface Host {
   pdf?(name: string): Promise<boolean>;
   /** The app's version, from the platform's own build files. Missing in a plain browser. */
   version?(): Promise<string | null>;
+  /** Download something the user asked for. The page itself has no way onto the network, so opened files don't either. */
+  get?(url: string): Promise<Uint8Array>;
   openExternal(url: string): void;
   setDirty(dirty: boolean): void;
   /** Tell the shell whether its Back gesture should be handled by the editor. */
@@ -29,7 +32,7 @@ declare global {
   interface Window {
     lonewalker?: {
       open(): Promise<Picked | null>; openRef(ref: string): Promise<Picked>; save(ref: string, b: Uint8Array): Promise<void>;
-      saveAs(name: string, b: Uint8Array): Promise<{ name: string; ref: string } | null>; pdf(name: string): Promise<boolean>; version(): Promise<string>;
+      saveAs(name: string, b: Uint8Array): Promise<{ name: string; ref: string } | null>; pdf(name: string): Promise<boolean>; version(): Promise<string>; get(url: string): Promise<Uint8Array>;
       openExternal(url: string): void; setDirty(d: boolean): void; close(): void;
       onOpenFile(cb: (f: Picked) => void): void; onClosing(cb: () => void): void;
     };
@@ -68,10 +71,11 @@ function mobile(): Host {
     pdf: (name) => {
       // Phones can't print this page itself, so hand over the paper version with the styles it needs.
       const el = document.querySelector<HTMLElement>('.print')!, [width, height, ...margins] = el.dataset.paper!.split(' ').map(Number);
-      const csp = document.querySelector('meta[http-equiv]')?.outerHTML ?? '', styles = [...document.querySelectorAll('style')].map((s) => s.outerHTML).join('');
+      const csp = document.querySelector('meta[http-equiv]')?.outerHTML ?? '', styles = [...document.querySelectorAll('style')].map((s) => s.outerHTML).join('') + `<style>${fontCss(el.outerHTML)}</style>`;
       return call('pdf', { name, width, height, margins, html: `<!doctype html><html lang="en"><head><meta charset="utf-8">${csp}<meta name="viewport" content="width=device-width, initial-scale=1">${styles}</head><body><div id="root">${el.outerHTML}</div></body></html>` });
     },
     version: () => call('version'),
+    get: async (url) => b64ToBytes(await call('get', { url })),
     openExternal: (url) => post({ method: 'openExternal', url }),
     setDirty() {},
     setInEditor: (on) => post({ method: 'inEditor', on }),

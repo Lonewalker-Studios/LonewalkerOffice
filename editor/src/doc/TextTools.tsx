@@ -5,7 +5,8 @@ import { ChartPop, EditChartBtn, editChart } from '../chart/ChartDialog';
 import { sampleChart } from '../chart/model';
 import { cleanFont, hex, safeHref, toPt } from '../formats/rich';
 import { HEADINGS } from '../types';
-import { ask, Btn, Colors, FONTS, Item, Pop, Sep, SIZES } from '../app/ui';
+import { FontPop } from '../app/FontsDialog';
+import { ask, Btn, Colors, Item, Pop, Sep, SIZES } from '../app/ui';
 
 /** Pick a picture and shrink oversized photos so files stay small. */
 export function pickImage(max = 1600): Promise<{ src: string; width: number; height: number } | null> {
@@ -78,7 +79,7 @@ export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font:
   return (
     <>
       {doc && <Pop label="Style" text={s.quote ? 'Quote' : s.level ? `Heading ${s.level}` : 'Normal'} className="wide">{(close) => styles.map(([n, f, on, st]) => <Item key={n} on={on} style={st} onClick={() => { f(); close(); }}>{n}</Item>)}</Pop>}
-      <Pop label="Font" text={s.font} className="wide font">{(close) => [...new Set([base.font, ...FONTS])].map((f) => <Item key={f} on={f === s.font} style={{ fontFamily: `"${f}"` }} onClick={() => { f === base.font ? run().unsetFontFamily().run() : run().setFontFamily(f).run(); close(); }}>{f}</Item>)}</Pop>
+      <FontPop value={s.font} base={base.font} onPick={(f) => { f === base.font ? run().unsetFontFamily().run() : run().setFontFamily(f).run(); }} />
       <Btn icon={Minus} label="Smaller text" onClick={() => step(-1)} />
       <Pop label="Text size" text={String(Math.round(s.size * 10) / 10)} className="size">{(close) => SIZES.map((n) => <Item key={n} on={n === s.size} onClick={() => { size(n); close(); }}>{n}</Item>)}</Pop>
       <Btn icon={Plus} label="Larger text" onClick={() => step(1)} />

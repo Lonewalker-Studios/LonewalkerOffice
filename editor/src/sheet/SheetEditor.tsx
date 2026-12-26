@@ -1,7 +1,8 @@
 import { AlignCenter, AlignLeft, AlignRight, ArrowDownAZ, ArrowUpAZ, Baseline, Bold, Check, Grid2x2, Hash, Italic, PaintBucket, Plus, Rows3, Sigma, TableCellsMerge, Trash2, Underline, WrapText, X as Close } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { sheetIndex, type EditorProps } from '../app/App';
-import { ask, Btn, Colors, FONTS, Item, Pop, Sep, SIZES, tell } from '../app/ui';
+import { FontPop } from '../app/FontsDialog';
+import { ask, Btn, Colors, Item, Pop, Sep, SIZES, tell } from '../app/ui';
 import { ChartPop, EditChartBtn, editChart } from '../chart/ChartDialog';
 import { chartFromRange, chartLabel, chartRange, findRef, refOf, region, renameChartRefs, resolveChart } from '../chart/model';
 import { chartSvg } from '../chart/svg';
@@ -472,7 +473,7 @@ export default function SheetEditor({ data, onChange, onApi }: EditorProps<Sheet
   return (
     <>
       <nav className="tools" aria-label="Formatting">
-        <Pop label="Font" text={style.font ?? 'Calibri'} className="wide font">{(close) => FONTS.map((x) => <Item key={x} style={{ fontFamily: `"${x}"` }} on={(style.font ?? 'Calibri') === x} onClick={() => { look({ font: x }); close(); }}>{x}</Item>)}</Pop>
+        <FontPop value={style.font ?? 'Calibri'} onPick={(x) => look({ font: x })} />
         <Pop label="Text size" text={String(style.size ?? 11)} className="size">{(close) => SIZES.map((x) => <Item key={x} on={(style.size ?? 11) === x} onClick={() => { look({ size: x }); close(); }}>{x}</Item>)}</Pop>
         <Sep />
         <Btn icon={Bold} label="Bold" on={style.b} onClick={() => look({ b: !style.b })} />

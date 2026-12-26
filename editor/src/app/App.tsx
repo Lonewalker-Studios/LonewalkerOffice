@@ -10,6 +10,7 @@ import PdfView from '../pdf/PdfView';
 import SheetEditor from '../sheet/SheetEditor';
 import SlidesEditor from '../slides/SlidesEditor';
 import { newBook, newDoc, newSlides, type Data, type Kind, type Project } from '../types';
+import { FontsDialog } from './FontsDialog';
 import { host, type Picked } from './host';
 import { PrintView } from './PrintView';
 import { addRecent, clearDraft, dropRecent, loadDraft, recents, saveDraft, type Draft } from './store';
@@ -232,6 +233,7 @@ export default function App() {
       {busy && <div className="veil"><div className="busy" role="status">{busy}…</div></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
       <ChartAsker />
+      <FontsDialog />
       <Asker />
     </>
   );

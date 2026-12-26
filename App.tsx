@@ -17,6 +17,7 @@ import {
 } from '@react-native-documents/picker';
 import {
   CachesDirectoryPath,
+  downloadFile,
   readFile,
   unlink,
   writeFile,
@@ -154,6 +155,32 @@ async function pdf(m: Request) {
   return (await saveAs(m.name!, base64!)) !== null;
 }
 
+/** Fonts the user asked for. The plain browser name makes Google send whole .ttf files instead of slices. */
+let downloads = 0;
+async function get(url: string) {
+  if (!/^https:\/\//i.test(url)) {
+    throw new Error('Only https:// addresses can be used.');
+  }
+  const temp = `${CachesDirectoryPath}/download-${Date.now()}-${downloads++}`;
+  try {
+    const { statusCode } = await downloadFile({
+      fromUrl: url,
+      toFile: temp,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    }).promise.catch(() => {
+      throw new Error(
+        "The download didn't work. Check your connection and the address.",
+      );
+    });
+    if (statusCode !== 200) {
+      throw new Error(`The source answered with an error (${statusCode}).`);
+    }
+    return await readFile(temp, 'base64');
+  } finally {
+    unlink(temp).catch(() => {});
+  }
+}
+
 function handle(m: Request, version?: string): Promise<unknown> {
   switch (m.method) {
     case 'open':
@@ -166,6 +193,8 @@ function handle(m: Request, version?: string): Promise<unknown> {
       return saveAs(m.name!, m.data!);
     case 'pdf':
       return pdf(m);
+    case 'get':
+      return get(m.url!);
     case 'version':
       return Promise.resolve(version);
     default:
