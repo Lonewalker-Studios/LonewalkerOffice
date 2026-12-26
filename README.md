@@ -50,6 +50,7 @@ The home screen shows the version from each platform's own file:
 - Password-protected files ask for their password and stay protected when saved. Formats that can't hold a password (rtf, md, html, txt, csv, flat ODF, pdf) are exported without it, and the app says so. The very old Word "XOR" protection isn't supported.
 - Charts (column, bar, line, area, pie, doughnut, scatter) can be added and edited in all three editors. In spreadsheets they follow their cells. Kinds the app can't draw stay in Office files untouched. In rtf and md files charts become pictures.
 - PDF export is in the ⋮ menu on PC and phones.
+- PDFs open in a reader with zoom, search and links. "Edit as document" makes a new `.lop` project from one: text, headings, lists, tables, links and pictures. The layout is worked out from positions, so complex pages need tidying up, and text colours, drawn graphics and form fields are left out. Scanned pages come in as pictures.
 
 The app icon is `icon.png`. The copies in `desktop/`, `android/` and `ios/` are made from it.
 

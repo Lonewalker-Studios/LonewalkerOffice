@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -55,10 +56,19 @@ class MainActivity : ReactActivity() {
     super.onNewIntent(intent)
   }
 
-  /** Content addresses don't say what the file is called, so pass its name along for App.tsx. */
+  /**
+   * Content addresses don't say what the file is called, so pass its name along for App.tsx. Files
+   * sent with "Share" or "Edit" are turned into "Open", the only kind React Native passes on.
+   */
   private fun addFileName(intent: Intent) {
-    val uri = intent.data ?: return
-    if (intent.action != Intent.ACTION_VIEW || uri.scheme != "content") return
+    val uri =
+        when (intent.action) {
+          Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+          Intent.ACTION_SEND ->
+              IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+          else -> null
+        } ?: return
+    if (uri.scheme != "content") return
     val name =
         try {
           contentResolver
@@ -67,6 +77,7 @@ class MainActivity : ReactActivity() {
         } catch (e: Exception) {
           null
         }
+    intent.action = Intent.ACTION_VIEW
     intent.data =
         Uri.parse("$uri#name=" + Uri.encode(name ?: uri.lastPathSegment ?: "File"))
   }

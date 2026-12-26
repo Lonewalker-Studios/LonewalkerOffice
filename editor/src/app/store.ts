@@ -1,6 +1,6 @@
 import type { Kind, Project } from '../types';
 
-export interface Recent { name: string; ref: string; kind: Kind; at: number }
+export interface Recent { name: string; ref: string; kind: Kind | 'pdf'; at: number }
 const KEY = 'recent';
 export const recents = (): Recent[] => { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch { return []; } };
 export function addRecent(r: Omit<Recent, 'at'>) { try { localStorage.setItem(KEY, JSON.stringify([{ ...r, at: Date.now() }, ...recents().filter((x) => x.ref !== r.ref)].slice(0, 12))); } catch { /* private mode */ } }

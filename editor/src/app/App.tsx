@@ -1,9 +1,12 @@
-import { ArrowLeft, FilePlus, FileText, FolderOpen, MoreVertical, Presentation, Redo2, Save, Table2, Undo2, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, FilePlus, FileText, FolderOpen, MoreVertical, Presentation, Redo2, Save, Table2, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChartAsker } from '../chart/ChartDialog';
 import DocEditor from '../doc/DocEditor';
 import { canWrite, locks, modern, openFile, SAVE, saveFile } from '../formats';
 import { PasswordError } from '../formats/crypt';
+import { pdfToDoc } from '../pdf/convert';
+import { isPdf, openPdf, type Pdf } from '../pdf/lib';
+import PdfView from '../pdf/PdfView';
 import SheetEditor from '../sheet/SheetEditor';
 import SlidesEditor from '../slides/SlidesEditor';
 import { newBook, newDoc, newSlides, type Data, type Kind, type Project } from '../types';
@@ -24,6 +27,7 @@ let keys = 0;
 
 export default function App() {
   const [cur, setCur] = useState<Open | null>(null);
+  const [reader, setReader] = useState<Pdf | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState('');
   const [toast, setToast] = useState('');
@@ -36,7 +40,8 @@ export default function App() {
 
   useEffect(() => { loadDraft().then((d) => (d?.project || d?.locked) && setDraft(d)); }, []);
   useEffect(() => { host.setDirty(dirty); }, [dirty]);
-  useEffect(() => { host.setInEditor(!!cur); document.title = cur ? `${dirty ? '• ' : ''}${cur.project.name}` : 'Lonewalker Office'; }, [cur, dirty]);
+  useEffect(() => { host.setInEditor(!!cur || !!reader); document.title = cur ? `${dirty ? '• ' : ''}${cur.project.name}` : reader?.name ?? 'Lonewalker Office'; }, [cur, dirty, reader]);
+  useEffect(() => () => reader?.close(), [reader]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast]);
 
   const project = (): Project => ({ ...curRef.current!.project, data: data.current! });
@@ -51,7 +56,7 @@ export default function App() {
   }, []);
   useEffect(() => { const f = () => document.visibilityState === 'hidden' && draftNow(); document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f); }, [draftNow]);
 
-  const show = (o: Omit<Open, 'key'>, isDirty = false) => { data.current = o.project.data; setApi(null); setDirty(isDirty); setCur({ ...o, key: ++keys }); };
+  const show = (o: Omit<Open, 'key'>, isDirty = false) => { data.current = o.project.data; setApi(null); setDirty(isDirty); setReader(null); setCur({ ...o, key: ++keys }); };
   const change = useCallback((d: Data) => {
     data.current = d;
     if (!dirtyRef.current) { dirtyRef.current = true; setDirty(true); }
@@ -61,14 +66,14 @@ export default function App() {
   const work = async <T,>(label: string, f: () => Promise<T>): Promise<T | undefined> => {
     setBusy(label);
     await new Promise((r) => setTimeout(r, 30)); // let the label paint
-    try { return await f(); } catch (e) { console.error(e); await tell(label === 'Opening' ? "Couldn't open this file" : "Couldn't save", msg(e)); return undefined; } finally { setBusy(''); }
+    try { return await f(); } catch (e) { console.error(e); await tell(label === 'Opening' ? "Couldn't open this file" : label === 'Converting' ? "Couldn't convert this PDF" : "Couldn't save", msg(e)); return undefined; } finally { setBusy(''); }
   };
 
   const create = (kind: Kind) => show({ project: { name: `Untitled ${KINDS[kind].name.toLowerCase()}`, data: kind === 'doc' ? newDoc() : kind === 'sheet' ? newBook() : newSlides(), lossy: [] }, ext: 'lop' });
   /** Open a file, asking for its password as often as it takes. Null if the user gives up. */
-  const unlockAndRead = async (name: string, bytes: Uint8Array): Promise<(Project & { ext: string }) | null> => {
+  const unlockAndRead = async <T,>(name: string, bytes: Uint8Array, openIt: (name: string, bytes: Uint8Array, password?: string) => Promise<T>): Promise<T | null> => {
     for (let password: string | undefined; ; ) {
-      try { return await openFile(name, bytes, password); } catch (e) {
+      try { return await openIt(name, bytes, password); } catch (e) {
         if (!(e instanceof PasswordError)) throw e;
         setBusy('');
         const a = await ask({ title: e.wrong ? "That password didn't work" : 'Password needed', body: e.wrong ? 'Check capital letters and try again.' : `“${name}” is protected.`, input: { value: '', placeholder: 'Password', label: 'Password', secret: true }, buttons: [{ label: 'Cancel', value: '' }, { label: 'Open', value: 'ok', primary: true }] });
@@ -80,17 +85,31 @@ export default function App() {
     }
   };
   const restore = async (d: Draft) => {
-    const p = d.project ?? (await work('Opening', () => unlockAndRead(`${d.name}.lop`, d.locked!)));
+    const p = d.project ?? (await work('Opening', () => unlockAndRead(`${d.name}.lop`, d.locked!, openFile)));
     if (!p) return;
     const { ext: _e, ...project } = p as Project & { ext?: string };
     show({ project: d.project ? project : { ...project, name: d.name ?? project.name, lossy: d.lossy ?? [] }, ext: d.ext, ref: d.ref }, true);
     setDraft(null);
   };
   const load = async (f: Picked) => {
-    const p = await unlockAndRead(f.name, f.bytes);
+    if (isPdf(f.name, f.bytes)) {
+      const r = await unlockAndRead(f.name, f.bytes, openPdf);
+      if (!r) return;
+      clearTimeout(timer.current); setCur(null); setDirty(false); setReader(r);
+      if (f.ref) addRecent({ name: f.name, ref: f.ref, kind: 'pdf' });
+      return;
+    }
+    const p = await unlockAndRead(f.name, f.bytes, openFile);
     if (!p) return;
     show({ project: p, ext: p.ext, ref: f.ref });
     if (f.ref) addRecent({ name: f.name, ref: f.ref, kind: p.data.kind });
+  };
+  /** The PDF itself is never changed; the document becomes a new project. */
+  const editPdf = async (r: Pdf) => {
+    const made = await work('Converting', () => pdfToDoc(r, (n) => r.doc.numPages > 1 && setBusy(`Converting page ${n} of ${r.doc.numPages}`)));
+    if (!made) return;
+    show({ project: { name: r.name, data: made.data, password: r.password, lossy: [] }, ext: 'lop' }, true);
+    if (!made.words) await tell('No text to edit', 'The pages of this PDF are pictures, such as scans, so they were added as pictures.');
   };
   const open = async () => { const f = await work('Opening', () => host.open()); if (f) await work('Opening', () => load(f)); };
   const openRecent = async (ref: string, name: string) => {
@@ -152,7 +171,7 @@ export default function App() {
     if (a.value === 'drop') { clearTimeout(timer.current); await clearDraft(); return true; }
     return false;
   };
-  const home = async () => { if (await mayLeave()) { clearTimeout(timer.current); setCur(null); setDirty(false); setDraft(null); } };
+  const home = async () => { if (await mayLeave()) { clearTimeout(timer.current); setCur(null); setReader(null); setDirty(false); setDraft(null); } };
   const pdf = async () => {
     const p = project();
     setCur((c) => c && { ...c, project: p }); // refresh what PrintView renders
@@ -204,6 +223,8 @@ export default function App() {
           {cur.project.data.kind === 'sheet' && <SheetEditor key={cur.key} data={cur.project.data} onChange={change} onApi={setApi} />}
           {cur.project.data.kind === 'slides' && <SlidesEditor key={cur.key} data={cur.project.data} onChange={change} onApi={setApi} />}
         </div>
+      ) : reader ? (
+        <PdfView pdf={reader} onHome={home} onEdit={() => editPdf(reader)} />
       ) : (
         <Home create={create} open={open} openRecent={openRecent} draft={draft} restore={() => restore(draft!)} discard={() => { clearDraft(); setDraft(null); }} />
       )}
@@ -240,7 +261,7 @@ function Home({ create, open, openRecent, draft, restore, discard }: { create: (
         <section>
           <h2>Recent</h2>
           <ul className="recent">
-            {list.map((r) => { const I = KINDS[r.kind]?.icon ?? FilePlus; return (
+            {list.map((r) => { const I = r.kind === 'pdf' ? BookOpen : KINDS[r.kind]?.icon ?? FilePlus; return (
               <li key={r.ref} className={`kind-${r.kind}`}>
                 <button type="button" onClick={() => openRecent(r.ref, r.name)}><I size={19} /><span>{r.name}</span><time>{new Date(r.at).toLocaleDateString()}</time></button>
                 <Btn icon={X} label={`Remove ${r.name} from this list`} onClick={() => { dropRecent(r.ref); setList(recents()); }} />

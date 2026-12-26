@@ -21,7 +21,8 @@ export const OPEN: Record<Kind, string[]> = {
   sheet: L('xlsx xlsm xltx xltm xlsb xls xlt ods ots fods csv tsv dif slk dbf'),
   slides: L('pptx pptm ppsx ppsm potx potm ppt pps pot odp otp fodp odg otg fodg'),
 };
-export const ALL_EXT = ['lop', ...OPEN.doc, ...OPEN.sheet, ...OPEN.slides];
+/** Everything the app opens. PDFs have their own reader in ../pdf. */
+export const ALL_EXT = ['lop', ...OPEN.doc, ...OPEN.sheet, ...OPEN.slides, 'pdf'];
 /** Formats we can write without losing formulas or formatting. Anything else opens fine but saves as a newer format. */
 export const SAVE: Record<Kind, { ext: string; name: string }[]> = {
   doc: [{ ext: 'lop', name: 'Lonewalker project' }, { ext: 'docx', name: 'Word' }, { ext: 'odt', name: 'LibreOffice Writer' }, { ext: 'rtf', name: 'Rich text' }, { ext: 'html', name: 'Web page' }, { ext: 'md', name: 'Markdown' }, { ext: 'txt', name: 'Plain text' }],

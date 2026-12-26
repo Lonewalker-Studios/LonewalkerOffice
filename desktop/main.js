@@ -5,7 +5,7 @@ const path = require('node:path');
 const DOCS = ['docx', 'docm', 'dotx', 'dotm', 'doc', 'dot', 'odt', 'ott', 'fodt', 'rtf', 'txt', 'md', 'html', 'htm'];
 const SHEETS = ['xlsx', 'xlsm', 'xltx', 'xltm', 'xlsb', 'xls', 'xlt', 'ods', 'ots', 'fods', 'csv', 'tsv', 'dif', 'slk', 'dbf'];
 const SLIDES = ['pptx', 'pptm', 'ppsx', 'ppsm', 'potx', 'potm', 'ppt', 'pps', 'pot', 'odp', 'otp', 'fodp', 'odg', 'otg', 'fodg'];
-const ALL = ['lop', ...DOCS, ...SHEETS, ...SLIDES];
+const ALL = ['lop', ...DOCS, ...SHEETS, ...SLIDES, 'pdf'];
 const NAMES = { lop: 'Lonewalker project', docx: 'Word document', odt: 'OpenDocument text', rtf: 'Rich text', html: 'Web page', md: 'Markdown', txt: 'Plain text', xlsx: 'Excel workbook', ods: 'OpenDocument spreadsheet', csv: 'CSV', pptx: 'PowerPoint presentation', odp: 'OpenDocument presentation', pdf: 'PDF' };
 const extOf = (p) => path.extname(p).slice(1).toLowerCase();
 
@@ -86,7 +86,7 @@ function createWindow() {
 }
 
 ipcMain.handle('open', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'All supported files', extensions: ALL }, { name: 'Lonewalker projects', extensions: ['lop'] }, { name: 'Documents', extensions: DOCS }, { name: 'Spreadsheets', extensions: SHEETS }, { name: 'Presentations', extensions: SLIDES }, { name: 'All files', extensions: ['*'] }] });
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'All supported files', extensions: ALL }, { name: 'Lonewalker projects', extensions: ['lop'] }, { name: 'Documents', extensions: DOCS }, { name: 'Spreadsheets', extensions: SHEETS }, { name: 'Presentations', extensions: SLIDES }, { name: 'PDF', extensions: ['pdf'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? null : read(await allow(r.filePaths[0]));
 });
 ipcMain.handle('openRef', (_e, ref) => read(check(ref)));

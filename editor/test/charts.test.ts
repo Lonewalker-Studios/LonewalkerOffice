@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import JSZip from 'jszip';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { chartFromRange, fromGrid, region, resolveChart, sampleChart, toGrid, CHART_TYPES } from '../src/chart/model';
 import { chartSvg } from '../src/chart/svg';
 import { openFile, saveFile } from '../src/formats';
@@ -98,10 +98,12 @@ for (const ext of ['pptx', 'odp', 'fodp']) test(`charts on slides survive .${ext
   expect(Object.keys(z.files).filter((f) => /charts\/chart\d+\.xml$/.test(f))).toHaveLength(4);
 });
 test('charts become words or pictures where charts are impossible', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null); // as in a browser that can't draw
   const d: DocData = { ...newDoc(), body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'chart', attrs: { chart: own('pie'), width: 400, height: 240 } }] }] } }, text = async (e: string) => new TextDecoder().decode(await saveFile({ name: 'x', data: d, lossy: [] }, e));
   expect(await text('txt')).toContain('Own pie');
   expect(await text('rtf')).toContain('Own pie');
   expect(await text('html')).toContain('<svg');
+  vi.restoreAllMocks();
 });
 test('charts made by Excel in .ods come over at their real text size', async () => {
   const p = await openFile('x.ods', fx('x.ods')), c = (p.data as SheetData).sheets[0].charts![0].chart!;
