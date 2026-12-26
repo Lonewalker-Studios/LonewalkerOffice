@@ -94,6 +94,8 @@ small { color: var(--dim); font-size: 12px; }
 .recent li > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px 4px; text-align: left; } .recent svg { flex: none; color: var(--accent); } .recent .btn svg { color: var(--dim); }
 .recent span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .recent time { color: var(--dim); font-size: 12px; }
 
+.home .version { margin-block: 28px 0; text-align: center; font-size: 12px; color: var(--dim); }
+
 /* text: documents and slides share these */
 .rich { font-family: var(--font); font-size: var(--size); line-height: calc(var(--line) * 1.2); color: var(--ink); overflow-wrap: break-word; tab-size: 36pt; }
 .rich :is(p, h1, h2, h3, h4, h5, h6) { margin: 0 0 var(--after); min-height: 1em; white-space: pre-wrap; font-weight: 400; }

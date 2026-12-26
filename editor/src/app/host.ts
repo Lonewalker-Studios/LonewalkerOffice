@@ -12,6 +12,8 @@ export interface Host {
   saveAs(name: string, bytes: Uint8Array): Promise<{ name: string; ref?: string } | null>;
   /** Missing where the platform can't make PDFs. */
   pdf?(name: string): Promise<boolean>;
+  /** The app's version, from the platform's own build files. Missing in a plain browser. */
+  version?(): Promise<string | null>;
   openExternal(url: string): void;
   setDirty(dirty: boolean): void;
   /** Tell the shell whether its Back gesture should be handled by the editor. */
@@ -27,7 +29,7 @@ declare global {
   interface Window {
     lonewalker?: {
       open(): Promise<Picked | null>; openRef(ref: string): Promise<Picked>; save(ref: string, b: Uint8Array): Promise<void>;
-      saveAs(name: string, b: Uint8Array): Promise<{ name: string; ref: string } | null>; pdf(name: string): Promise<boolean>;
+      saveAs(name: string, b: Uint8Array): Promise<{ name: string; ref: string } | null>; pdf(name: string): Promise<boolean>; version(): Promise<string>;
       openExternal(url: string): void; setDirty(d: boolean): void; close(): void;
       onOpenFile(cb: (f: Picked) => void): void; onClosing(cb: () => void): void;
     };
@@ -69,6 +71,7 @@ function mobile(): Host {
       const csp = document.querySelector('meta[http-equiv]')?.outerHTML ?? '', styles = [...document.querySelectorAll('style')].map((s) => s.outerHTML).join('');
       return call('pdf', { name, width, height, margins, html: `<!doctype html><html lang="en"><head><meta charset="utf-8">${csp}<meta name="viewport" content="width=device-width, initial-scale=1">${styles}</head><body><div id="root">${el.outerHTML}</div></body></html>` });
     },
+    version: () => call('version'),
     openExternal: (url) => post({ method: 'openExternal', url }),
     setDirty() {},
     setInEditor: (on) => post({ method: 'inEditor', on }),

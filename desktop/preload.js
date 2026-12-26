@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('lonewalker', {
   save: (ref, bytes) => ipcRenderer.invoke('save', ref, bytes),
   saveAs: (name, bytes) => ipcRenderer.invoke('saveAs', name, bytes),
   pdf: (name) => ipcRenderer.invoke('pdf', name),
+  version: () => ipcRenderer.invoke('version'),
   openExternal: (url) => ipcRenderer.send('openExternal', url),
   setDirty: (d) => ipcRenderer.send('dirty', !!d),
   close: () => ipcRenderer.send('close'),

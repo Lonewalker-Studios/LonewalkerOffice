@@ -1,9 +1,11 @@
 package com.lonewalkerstudios.lonewalkeroffice
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import androidx.core.view.WindowCompat
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultReactActivityDelegate
@@ -20,12 +22,32 @@ class MainActivity : ReactActivity() {
    * Returns the instance of the [ReactActivityDelegate].
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      DefaultReactActivityDelegate(this, mainComponentName)
+      object : DefaultReactActivityDelegate(this, mainComponentName) {
+        // versionName from app/build.gradle, for the home screen.
+        override fun getLaunchOptions() =
+            Bundle().apply {
+              putString("version", BuildConfig.VERSION_NAME)
+            }
+      }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // After a restore the intent is an old one the user has already dealt with.
     if (savedInstanceState == null) addFileName(intent) else intent.data = null
     super.onCreate(savedInstanceState)
+    // Draw behind the system bars; styles.xml makes them see-through.
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    matchNavigationBar(resources.configuration)
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    matchNavigationBar(newConfig)
+  }
+
+  /** Dark buttons on the light theme, light buttons on the dark one. */
+  private fun matchNavigationBar(config: Configuration) {
+    val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = !night
   }
 
   override fun onNewIntent(intent: Intent) {

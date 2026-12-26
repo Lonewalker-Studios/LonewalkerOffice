@@ -154,7 +154,7 @@ async function pdf(m: Request) {
   return (await saveAs(m.name!, base64!)) !== null;
 }
 
-function handle(m: Request): Promise<unknown> {
+function handle(m: Request, version?: string): Promise<unknown> {
   switch (m.method) {
     case 'open':
       return open();
@@ -166,6 +166,8 @@ function handle(m: Request): Promise<unknown> {
       return saveAs(m.name!, m.data!);
     case 'pdf':
       return pdf(m);
+    case 'version':
+      return Promise.resolve(version);
     default:
       return Promise.reject(new Error(`Unknown request ${m.method}`));
   }
@@ -184,7 +186,7 @@ function incoming(url?: string | null) {
   };
 }
 
-function Editor() {
+function Editor({ version }: { version?: string }) {
   const dark = useColorScheme() === 'dark';
   const insets = useSafeAreaInsets();
   const web = useRef<WebView>(null);
@@ -247,7 +249,7 @@ function Editor() {
       }
     } else {
       try {
-        send({ type: 'reply', id: m.id, value: (await handle(m)) ?? null });
+        send({ type: 'reply', id: m.id, value: (await handle(m, version)) ?? null });
       } catch (x) {
         send({ type: 'reply', id: m.id, error: (x as Error).message });
       }
@@ -308,10 +310,11 @@ function Editor() {
   );
 }
 
-export default function App() {
+/** The version comes from MainActivity.kt on Android and SceneDelegate.swift on iOS. */
+export default function App({ version }: { version?: string }) {
   return (
     <SafeAreaProvider>
-      <Editor />
+      <Editor version={version} />
     </SafeAreaProvider>
   );
 }

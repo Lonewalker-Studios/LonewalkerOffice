@@ -8,3 +8,15 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 # Add any project specific keep options here:
+
+# React Native's edge-to-edge setup uses window settings that Android 15 deprecated, and Google Play
+# warns about them. MainActivity and values*/styles.xml do the same job, so leave React Native's out.
+# This also covers React Native's <Modal>, which the app doesn't use.
+-assumenosideeffects class com.facebook.react.views.view.WindowUtilKt {
+    void enableEdgeToEdge(android.view.Window);
+}
+# Always on (edgeToEdgeEnabled in gradle.properties), so the older path can go as well.
+-assumevalues class com.facebook.react.views.view.WindowUtilKt {
+    boolean isEdgeToEdgeFeatureFlagOn return true;
+    boolean isEdgeToEdgeFeatureFlagOn() return true;
+}

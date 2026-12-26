@@ -63,7 +63,7 @@ const ask = async (m: object) => {
 
 beforeEach(async () => {
   await act(async () => {
-    ReactTestRenderer.create(<App />);
+    ReactTestRenderer.create(<App version="1.0" />);
   });
 });
 
@@ -91,6 +91,10 @@ test('makes a PDF at the size the editor asks for and saves it', async () => {
     paddingLeft: 4,
   });
   expect(mockWrite).toHaveBeenCalledWith('/cache/a.pdf', 'UERG', 'base64');
+});
+
+test('tells the editor the app version', async () => {
+  expect((await ask({ id: 6, method: 'version' })).value).toBe('1.0');
 });
 
 test('reports problems and keeps the page on its own address', async () => {

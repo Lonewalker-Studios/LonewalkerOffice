@@ -112,6 +112,7 @@ ipcMain.handle('pdf', async (_e, name) => {
   }
   return true;
 });
+ipcMain.handle('version', () => app.getVersion());
 ipcMain.on('openExternal', (_e, url) => { if (/^(https?|mailto|tel):/i.test(url)) shell.openExternal(url); });
 ipcMain.on('dirty', (_e, d) => { dirty = d; win?.setDocumentEdited(d); });
 ipcMain.on('close', () => { dirty = false; win?.close(); });

@@ -220,6 +220,8 @@ export const sheetIndex = { current: 0 };
 
 function Home({ create, open, openRecent, draft, restore, discard }: { create: (k: Kind) => void; open: () => void; openRecent: (ref: string, name: string) => void; draft: Draft | null; restore: () => void; discard: () => void }) {
   const [list, setList] = useState(recents);
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => { host.version?.().then(setVersion, () => {}); }, []);
   return (
     <main className="home">
       <h1>Lonewalker Office</h1>
@@ -247,6 +249,7 @@ function Home({ create, open, openRecent, draft, restore, discard }: { create: (
           </ul>
         </section>
       )}
+      {version && <p className="version">v{version}</p>}
     </main>
   );
 }

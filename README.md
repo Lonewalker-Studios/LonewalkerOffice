@@ -25,6 +25,18 @@ React Native loads a packed copy of the editor (`mobile/editorHtml.generated.js`
 
 Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in your signing key. Then, in `android/`, run `gradlew assembleRelease` for an APK or `gradlew bundleRelease` for Google Play, after `npm run build:editor`. Without a key, APKs are signed with the public debug key and bundles are refused. Raise `versionCode` in `android/app/build.gradle` for every upload.
 
+Release builds are shrunk and renamed by R8, so test one on a phone after adding a native library. If something breaks only in release, it probably needs a keep rule in `android/app/proguard-rules.pro`.
+
+## Version
+
+The home screen shows the version from each platform's own file:
+
+| | Where to change it |
+| --- | --- |
+| Android | `versionName` in `android/app/build.gradle` |
+| iOS | `MARKETING_VERSION` in the Xcode project |
+| PC | `version` in `desktop/package.json` |
+
 ## Files
 
 | | Open and save | Open, then save as the newer format |

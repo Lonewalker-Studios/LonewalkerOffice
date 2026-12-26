@@ -29,9 +29,13 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     reactNativeFactory?.devMenuConfiguration = devMenuConfiguration
     #endif
     
+    // MARKETING_VERSION from the Xcode project, for the home screen.
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+
     reactNativeFactory?.startReactNative(
       withModuleName: "LonewalkerOffice",
       in: window,
+      initialProperties: ["version": version],
       connectionOptions: connectionOptions
     )
 
