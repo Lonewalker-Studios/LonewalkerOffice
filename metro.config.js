@@ -1,3 +1,4 @@
+const path = require('path');
 const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
 
 /**
@@ -6,6 +7,13 @@ const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');
  *
  * @type {import('@react-native/metro-config').MetroConfig}
  */
-const config = {};
+const config = {
+  resolver: {
+    // Separate apps with their own node_modules.
+    blockList: ['editor', 'desktop'].map(
+      d => new RegExp(`^${path.join(__dirname, d, '/').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`),
+    ),
+  },
+};
 
 module.exports = mergeConfig(getDefaultConfig(__dirname), config);

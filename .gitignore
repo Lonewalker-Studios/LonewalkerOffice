@@ -1,10 +1,39 @@
-# OSX
-#
-.DS_Store
+# Dependencies
+node_modules/
+**/Pods/
+/vendor/bundle/
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
 
-# Xcode
-#
+# Made by our own build (npm run build:editor, npm run desktop:dist)
+/editor/dist/
+/desktop/app/
+/desktop/dist/
+/mobile/editorHtml.generated.js
+*.tsbuildinfo
+
+# Android
 build/
+.gradle/
+.cxx/
+.externalNativeBuild/
+.kotlin/
+local.properties
+captures/
+*.apk
+*.aab
+*.hprof
+
+# iOS
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
 *.pbxuser
 !default.pbxuser
 *.mode1v3
@@ -13,63 +42,50 @@ build/
 !default.mode2v3
 *.perspectivev3
 !default.perspectivev3
-xcuserdata
-*.xccheckout
-*.moved-aside
-DerivedData
 *.hmap
 *.ipa
-*.xcuserstate
+*.dSYM/
+*.dSYM.zip
 **/.xcode.env.local
 
-# Android/IntelliJ
-#
-build/
-.idea
-.gradle
-local.properties
-*.iml
-*.hprof
-.cxx/
-*.keystore
-!debug.keystore
-.kotlin/
+# React Native
+*.jsbundle
+.metro-health-check*
 
-# node.js
-#
-node_modules/
-npm-debug.log
-yarn-error.log
-
-# fastlane
-#
-# It is recommended to not store the screenshots in the git repo. Instead, use fastlane to re-generate the
-# screenshots whenever they are needed.
-# For more information about the recommended setup visit:
-# https://docs.fastlane.tools/best-practices/source-control/
-
+# Fastlane
 **/fastlane/report.xml
 **/fastlane/Preview.html
 **/fastlane/screenshots
 **/fastlane/test_output
 
-# Bundle artifact
-*.jsbundle
+# Secrets and signing keys: never commit these
+.env
+.env.*
+!.env.example
+*.keystore
+!debug.keystore
+*.jks
+*.p8
+*.p12
+*.pfx
+*.mobileprovision
+keystore.properties
 
-# Ruby / CocoaPods
-**/Pods/
-/vendor/bundle/
+# Tests, logs and caches
+coverage/
+*.log
+.eslintcache
 
-# Temporary files created by Metro to check the health of the file watcher
-.metro-health-check*
+# Code editors and operating systems
+.idea/
+*.iml
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
 
-# testing
-/coverage
-
-# Yarn
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/sdks
-!.yarn/versions
+# Lock and half-written files left beside open documents
+~$*
+.~lock.*#
+.~*.tmp

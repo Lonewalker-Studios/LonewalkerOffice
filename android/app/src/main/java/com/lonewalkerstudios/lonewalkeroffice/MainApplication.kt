@@ -1,4 +1,4 @@
-package com.lonewalkeroffice
+package com.lonewalkerstudios.lonewalkeroffice
 
 import android.app.Application
 import com.facebook.react.PackageList
