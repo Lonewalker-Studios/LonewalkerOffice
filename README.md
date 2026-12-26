@@ -27,6 +27,22 @@ Copy `android/keystore.properties.example` to `android/keystore.properties` and 
 
 Release builds are shrunk and renamed by R8, so test one on a phone after adding a native library. If something breaks only in release, it probably needs a keep rule in `android/app/proguard-rules.pro`.
 
+## PC release
+
+`npm run desktop:dist` builds for the system it runs on, into `desktop/dist`:
+
+| Build on | You get |
+| --- | --- |
+| Windows | `nsis-web/Lonewalker-Office-Setup-….exe`, a small installer that asks where to install and downloads the app, and the `….nsis.7z` package it downloads |
+| macOS | a `.dmg` for Apple silicon and one for Intel |
+| Linux | an `.AppImage`, which runs from any folder |
+
+The Windows installer downloads from `build.publish.url` in `desktop/package.json`, followed by the package's name. That is a release in the public [LonewalkerOffice-Downloads](https://github.com/Lonewalker-Studios/LonewalkerOffice-Downloads) repository, tagged with the version (`v1.0.2`). Attach the `.nsis.7z` file there without renaming it. This repository stays private. With the package beside it, the installer works offline. Changing the address or the package means building the installer again.
+
+To build all three without a Mac or Linux PC, use the `PC release` workflow on GitHub. Run it from the Actions tab to get the files, or push a tag that matches the version (`v1.0.2` for `1.0.2`) to also get a draft release in the downloads repository. Installers work once that draft is published.
+
+The workflow needs a secret named `DOWNLOADS_TOKEN` in this repository: a fine-grained access token limited to `LonewalkerOffice-Downloads`, with read and write access to Contents.
+
 ## Version
 
 The home screen shows the version from each platform's own file:

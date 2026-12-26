@@ -1,0 +1,56 @@
+name: PC release
+
+# Run it from the Actions tab for the files alone, or push a tag such as v1.0.2 to get a draft release in the public
+# downloads repository too. That needs the DOWNLOADS_TOKEN secret (see README).
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./desktop/package.json').version")"
+      - run: npm --prefix editor ci
+      - run: npm --prefix desktop ci
+      - run: npm run desktop:dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/nsis-web/*.exe
+            desktop/dist/nsis-web/*.7z
+            desktop/dist/*.dmg
+            desktop/dist/*.AppImage
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+      - run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Add the DOWNLOADS_TOKEN secret first (see README)."; exit 1; fi
+          find files -type f -print0 | xargs -0 gh release create "$GITHUB_REF_NAME" --repo Lonewalker-Studios/LonewalkerOffice-Downloads --draft --title "Lonewalker Office ${GITHUB_REF_NAME#v}" --notes ""
+        env:
+          GH_TOKEN: ${{ secrets.DOWNLOADS_TOKEN }}
