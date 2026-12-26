@@ -21,6 +21,10 @@ npm run desktop:dist   # build a PC installer into desktop/dist
 
 React Native loads a packed copy of the editor (`mobile/editorHtml.generated.js`). The commands above rebuild it. After changing `editor/` while Metro is running, run `npm run build:editor`.
 
+## Android release
+
+Copy `android/keystore.properties.example` to `android/keystore.properties` and fill in your signing key. Then, in `android/`, run `gradlew assembleRelease` for an APK or `gradlew bundleRelease` for Google Play, after `npm run build:editor`. Without a key, APKs are signed with the public debug key and bundles are refused. Raise `versionCode` in `android/app/build.gradle` for every upload.
+
 ## Files
 
 | | Open and save | Open, then save as the newer format |

@@ -72,6 +72,16 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// Your own signing key, described in android/keystore.properties (never committed; see keystore.properties.example).
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystore.load(it) }
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each {
+        if (!keystore[it]) throw new GradleException("android/keystore.properties has no ${it}")
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -92,19 +102,33 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (keystoreFile.exists()) {
+            release {
+                storeFile rootProject.file(keystore.storeFile)
+                storePassword keystore.storePassword
+                keyAlias keystore.keyAlias
+                keyPassword keystore.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Without your own key, APKs get the public debug key: fine for testing, not for sharing.
+            signingConfig keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (keystoreFile.exists()) return
+    // Google Play refuses the debug key, so stop before a long build rather than after the upload.
+    if (graph.hasTask(':app:bundleRelease')) throw new GradleException('A Google Play bundle needs your own key. Copy android/keystore.properties.example to android/keystore.properties and fill it in.')
+    if (graph.hasTask(':app:assembleRelease')) logger.warn('WARNING: signing with the public debug key. Use this APK for testing only.')
 }
 
 dependencies {

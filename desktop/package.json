@@ -2,7 +2,7 @@
   "name": "lonewalker-office",
   "productName": "Lonewalker Office",
   "version": "0.1.0",
-  "description": "Simple documents, spreadsheets and presentations",
+  "description": "Lonewalker Office",
   "author": "Lonewalker Studios",
   "private": true,
   "main": "main.js",
