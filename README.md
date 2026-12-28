@@ -39,7 +39,7 @@ Release builds are shrunk and renamed by R8, so test one on a phone after adding
 
 The Windows installer downloads from `build.publish.url` in `desktop/package.json`, followed by the package's name. That is a release in the public [LonewalkerOffice-Downloads](https://github.com/Lonewalker-Studios/LonewalkerOffice-Downloads) repository, tagged with the version (`v1.0.2`). Attach the `.nsis.7z` file there without renaming it. This repository holds only the source code. With the package beside it, the installer works offline. Changing the address or the package means building the installer again.
 
-To build all three without a Mac or Linux PC, use the `PC release` workflow on GitHub. Run it from the Actions tab to get the files, or push a tag that matches the version (`v1.0.2` for `1.0.2`) to also get a draft release in the downloads repository. Installers work once that draft is published.
+To build for Windows and Linux without a PC of each, use the `PC release` workflow on GitHub. It leaves out macOS for now; add `macos-latest` to its `os` list to bring it back. Run it from the Actions tab to get the files, or push a tag that matches the version (`v1.0.2` for `1.0.2`) to also get a draft release in the downloads repository. Installers work once that draft is published.
 
 The workflow needs a secret named `DOWNLOADS_TOKEN` in this repository: a fine-grained access token limited to `LonewalkerOffice-Downloads`, with read and write access to Contents.
 
