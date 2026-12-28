@@ -1,3 +1,5 @@
+import type { Strip } from '../types';
+import { blankStrip, headings, pieces, walk } from './docparts';
 import { A4, DOC_DEFAULTS, HEADINGS, type Chart, type DocData, type Node, type TextDefaults } from '../types';
 import { chartLabel } from '../chart/model';
 import { CT, Pkg } from './pkg';
@@ -177,6 +179,7 @@ export async function readDocx(bytes: Uint8Array): Promise<{ data: DocData; loss
       attrs: { src: dataUrl(rel.target, b), alt: attr(all(d, 'docPr')[0], 'descr') ?? '', width: Math.round((num(ext, 'cx') ?? 0) / 9525), height: Math.round((num(ext, 'cy') ?? 0) / 9525), raw: toXml(d) },
     };
   };
+  const footText = new Map(kids(pkg.xml(pkg.rel(main, 'footnotes'))?.documentElement, 'footnote').map((f) => [attr(f, 'id') ?? '', kids(f).map((p) => all(p, 'r').map((r) => kids(r).map((c) => (c.localName === 't' ? c.textContent : c.localName === 'tab' ? '\t' : c.localName === 'br' ? '\n' : '')).join('')).join('')).join('\n').trim()]));
   const rawIn = (xml: string, label = ''): Node => ({ type: 'rawInline', attrs: { xml, label } });
   const LABEL: Record<string, string> = { drawing: 'Drawing', pict: 'Drawing', object: 'Embedded object', oMath: 'Equation', oMathPara: 'Equation', footnoteReference: '†', endnoteReference: '†', AlternateContent: 'Drawing', commentReference: '', sym: '•', ptab: '' };
 
@@ -223,6 +226,7 @@ export async function readDocx(bytes: Uint8Array): Promise<{ data: DocData; loss
             emit(t === 'page' ? { type: 'pageBreak' } : t === 'column' ? rawIn(wrap(toXml(c))) : { type: 'hardBreak' }, '');
             break;
           }
+          case 'footnoteReference': { const t = footText.get(attr(c, 'id') ?? ''); emit(t != null && !attr(c, 'customMarkFollows') ? { type: 'footnote', attrs: { text: t, was: t, xml: wrap(toXml(c)) } } : rawIn(wrap(toXml(c)), '†'), ''); break; }
           case 'drawing': emit(picture(c) ?? rawIn(wrap(toXml(c)), 'Drawing'), ''); break;
           case 'rPr': case 'lastRenderedPageBreak': case 'softHyphen': case 'delText': case 'annotationRef': case 'footnoteRef': case 'endnoteRef': break;
           default: emit(rawIn(wrap(toXml(c)), LABEL[c.localName] ?? ''), '');
@@ -345,7 +349,7 @@ export async function readDocx(bytes: Uint8Array): Promise<{ data: DocData; loss
           case 'tbl': { const t = table(c); if (t.content!.length) items.push({ node: t }); break; }
           case 'sdt': {
             if (/Table of Contents/.test(attr(all(c, 'docPartGallery')[0], 'val') ?? ''))
-              items.push({ node: { type: 'rawBlock', attrs: { xml: toXml(c), label: kids(kid(c, 'sdtContent'), 'p').map((p) => all(p, 't').map((t) => t.textContent).join(' ')).filter(Boolean).join('\n') || 'Table of contents' } } });
+              { const p = kids(kid(c, 'sdtContent'), 'p')[0]; items.push({ node: { type: 'toc', attrs: { xml: toXml(c), title: p && !all(p, 'fldChar').length ? all(p, 't').map((t) => t.textContent).join('') : '' } } }); }
             else visit(kid(c, 'sdtContent') ?? c);
             break;
           }
@@ -360,6 +364,10 @@ export async function readDocx(bytes: Uint8Array): Promise<{ data: DocData; loss
   }
 
   const content = blocks(body);
+  // Remember the headings a contents list was made from, to tell when it is out of date.
+  const list = JSON.stringify(headings({ type: 'doc', content }));
+  walk({ type: 'doc', content }, (n) => { if (n.type === 'toc') n.attrs!.was = list; });
+  const header = readStrip(pkg, main, body, 'header'), footer = readStrip(pkg, main, body, 'footer');
   const sect = kid(body, 'sectPr');
   const pg = kid(sect, 'pgSz'), mar = kid(sect, 'pgMar');
   const tw = (e: Element | null, n: string, d: number) => { const v = num(e, n); return v == null ? d : round(Math.abs(v) / 20, 1); };
@@ -369,8 +377,59 @@ export async function readDocx(bytes: Uint8Array): Promise<{ data: DocData; loss
       body: { type: 'doc', content: content.length ? content : [{ type: 'paragraph' }] },
       page: { width: tw(pg, 'w', A4.width), height: tw(pg, 'h', A4.height), top: tw(mar, 'top', 72), right: tw(mar, 'right', 72), bottom: tw(mar, 'bottom', 72), left: tw(mar, 'left', 72) },
       defaults,
+      ...(header.strip ? { header: header.strip } : {}), ...(footer.strip ? { footer: footer.strip } : {}), ...(header.rich || footer.rich ? { richHf: true } : {}),
     },
     lossy: [...lossy],
+  };
+}
+
+/* ---------- headers and footers ---------- */
+
+const sections = (body: Element) => all(body, 'sectPr').filter((s) => !s.parentElement || s.parentElement.localName !== 'sectPrChange');
+/** The words of the ordinary header or footer. `rich` if it holds more than one line of text. */
+function readStrip(pkg: Pkg, main: string, body: Element, kind: 'header' | 'footer'): { strip?: Strip; rich?: boolean } {
+  const rels = new Map(pkg.rels(main).map((r) => [r.id, r.target])), ref = sections(body).flatMap((s) => kids(s, kind + 'Reference')).find((e) => (attr(e, 'type') ?? 'default') === 'default');
+  const root = pkg.xml(rels.get(attr(ref, 'id') ?? ''))?.documentElement;
+  if (!root) return {};
+  const line = (p: Element): Strip => {
+    let out = '';
+    const tag = (c: string) => (/^\s*NUMPAGES\b/i.test(c) ? '{pages}' : /^\s*PAGE\b/i.test(c) ? '{page}' : ''), open: { code: string; shows: boolean; ours: boolean }[] = [];
+    for (const e of Array.from(p.getElementsByTagName('*'))) {
+      const f = open[open.length - 1], kind = e.localName === 'fldChar' ? attr(e, 'fldCharType') : null;
+      if (e.localName === 'fldSimple') out += tag(attr(e, 'instr') ?? '');
+      else if (kind === 'begin') open.push({ code: '', shows: false, ours: false });
+      else if (kind === 'separate' && f) { f.shows = true; f.ours = !!tag(f.code); out += tag(f.code); }
+      else if (kind === 'end' && f) { open.pop(); if (!f.shows) out += tag(f.code); }
+      else if (e.localName === 'instrText' && f) f.code += e.textContent;
+      else if (e.localName === 't') {
+        // The number a page code last showed is not part of the words.
+        let simple = false;
+        for (let q = e.parentElement; q && q !== p; q = q.parentElement) if (q.localName === 'fldSimple' && tag(attr(q, 'instr') ?? '')) simple = true;
+        if (!simple && open.every((x) => x.shows && !x.ours)) out += e.textContent;
+      } else if ((e.localName === 'tab' && e.parentElement?.localName === 'r') || e.localName === 'ptab') out += '\t';
+    }
+    const t = out.split('\t'), jc = attr(kid(p, 'pPr', 'jc'), 'val');
+    if (t.length === 1) return jc === 'center' ? ['', out, ''] : jc === 'right' || jc === 'end' ? ['', '', out] : [out, '', ''];
+    return [t[0], t[1], t.slice(2).join(' ')];
+  };
+  const lines = all(root, 'p').map(line).filter((l) => l.some((x) => x.trim()));
+  return { ...(lines[0] ? { strip: lines[0].map((x) => x.trim()) as Strip } : {}), rich: lines.length > 1 || ['drawing', 'pict', 'tbl', 'object'].some((n) => all(root, n).length > 0) };
+}
+function writeStrip(pkg: Pkg, main: string, kind: 'header' | 'footer', s: Strip | undefined, d: DocData): (sect: Element) => void {
+  const wide = d.page.width - d.page.left - d.page.right, field = (n: string) => `<w:fldSimple w:instr=" ${n} "><w:r><w:t>1</w:t></w:r></w:fldSimple>`;
+  let id = '';
+  if (!blankStrip(s)) {
+    const part = pkg.free(`word/${kind}`, '.xml'), tag = kind === 'header' ? 'hdr' : 'ftr';
+    pkg.set(part, `${XML_HEAD}<w:${tag} ${NS}><w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="${Math.round(wide * 10)}"/><w:tab w:val="right" w:pos="${Math.round(wide * 20)}"/></w:tabs><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${s!.map((x) => pieces(x).map((p) => (p === '{page}' ? field('PAGE') : p === '{pages}' ? field('NUMPAGES') : `<w:r><w:t xml:space="preserve">${esc(p)}</w:t></w:r>`)).join('')).join('<w:r><w:tab/></w:r>')}</w:p></w:${tag}>`);
+    pkg.addType(part, CT + `wordprocessingml.${kind}+xml`);
+    id = pkg.addRel(main, kind, part);
+  }
+  return (sect) => {
+    for (const e of kids(sect, kind + 'Reference')) if ((attr(e, 'type') ?? 'default') === 'default') e.remove();
+    if (!id) return;
+    const e = sect.ownerDocument.createElementNS(W, `w:${kind}Reference`);
+    e.setAttributeNS(W, 'w:type', 'default'); e.setAttributeNS(R, 'r:id', id);
+    sect.insertBefore(e, sect.firstChild);
   };
 }
 
@@ -469,6 +528,29 @@ export async function writeDocx(d: DocData, origin?: Uint8Array, ext = 'docx'): 
     return `<w:drawing ${NS}><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${n}" name="Picture ${n}" descr="${esc(a.alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="Picture ${n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
   };
 
+  const strips = (['header', 'footer'] as const).filter((k) => { const old = readStrip(pkg, main, body, k).strip; return blankStrip(d[k]) ? !blankStrip(old) : JSON.stringify(old) !== JSON.stringify(d[k]); }).map((k) => writeStrip(pkg, main, k, d[k], d));
+  /* Notes live in a part of their own, which also has to say how the line above them looks. */
+  let footDoc: Document | null = null, footPart = pkg.rel(main, 'footnotes');
+  const usedNotes = new Set<string>();
+  const footnote = (a: Record<string, any>): string => {
+    const words = String(a.text ?? '');
+    if (origin && a.xml && a.was === words && !usedNotes.has(a.xml)) { usedNotes.add(a.xml); return a.xml; }
+    if (!footDoc) {
+      footDoc = pkg.xml(footPart) ?? null;
+      if (!footDoc) { footPart = 'word/footnotes.xml'; footDoc = parseXml(`<w:footnotes ${NS}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote></w:footnotes>`); pkg.addRel(main, 'footnotes', footPart); pkg.addType(footPart, CT + 'wordprocessingml.footnotes+xml'); }
+    }
+    const id = Math.max(0, ...kids(footDoc.documentElement, 'footnote').map((f) => num(f, 'id') ?? 0)) + 1, up = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>', small = '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>';
+    footDoc.documentElement.appendChild(footDoc.importNode(parseXml(`<w:footnote ${NS} w:id="${id}">${words.split('\n').map((l, i) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${i ? '' : `<w:r>${up}<w:footnoteRef/></w:r>`}<w:r>${small}<w:t xml:space="preserve">${i ? '' : ' '}${esc(l)}</w:t></w:r></w:p>`).join('')}</w:footnote>`).documentElement, true));
+    return `<w:r>${up}<w:footnoteReference w:id="${id}"/></w:r>`;
+  };
+  const toc = (a: Record<string, any>): string => {
+    const list = headings(d.body);
+    // Word redraws a list marked as out of date when it opens the file.
+    if (origin && a.xml) return a.was === JSON.stringify(list) ? a.xml : a.xml.replace(/ w:dirty="\w+"/g, '').replace(/w:fldCharType="begin"/, 'w:fldCharType="begin" w:dirty="true"');
+    const ch = (t: string, more = '') => `<w:r><w:fldChar w:fldCharType="${t}"${more}/></w:r>`, start = `${ch('begin', ' w:dirty="true"')}<w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r>${ch('separate')}`;
+    return `<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr><w:sdtContent>${a.title ? `<w:p><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>${esc(a.title)}</w:t></w:r></w:p>` : ''}${(list.length ? list : [{ level: 1, text: '' }]).map((h, i) => `<w:p><w:pPr><w:spacing w:after="80"/><w:ind w:left="${(h.level - 1) * 280}"/></w:pPr>${i ? '' : start}<w:r><w:t xml:space="preserve">${esc(h.text)}</w:t></w:r></w:p>`).join('')}<w:p>${ch('end')}</w:p></w:sdtContent></w:sdt>`;
+  };
+
   const inline = (nodes: Node[] | undefined, node: Node, base: Run): string => {
     const b = baseFor(node, d.defaults);
     let out = '';
@@ -487,6 +569,7 @@ export async function writeDocx(d: DocData, origin?: Uint8Array, ext = 'docx'): 
       } else if (n.type === 'hardBreak') out += '<w:r><w:br/></w:r>';
       else if (n.type === 'pageBreak') out += '<w:r><w:br w:type="page"/></w:r>';
       else if (n.type === 'image' || n.type === 'chart') { const g = drawing(n.attrs ?? {}); if (g) out += `<w:r>${g}</w:r>`; }
+      else if (n.type === 'footnote') out += footnote(n.attrs ?? {});
       else if (n.type === 'rawInline') out += origin ? n.attrs?.xml ?? '' : n.attrs?.label ? `<w:r><w:t xml:space="preserve">${esc(n.attrs.label)}</w:t></w:r>` : '';
     }
     return out;
@@ -512,7 +595,7 @@ export async function writeDocx(d: DocData, origin?: Uint8Array, ext = 'docx'): 
       x += `<w:ind w:left="${Math.round(want.indent * 20)}" ${want.first < 0 ? `w:hanging="${Math.round(-want.first * 20)}"` : `w:firstLine="${Math.round(want.first * 20)}"`}/>`;
     if (want.align !== (st.p.align ?? 'left')) x += `<w:jc w:val="${want.align === 'justify' ? 'both' : want.align}"/>`;
     if (node.type === 'heading' && !styles.level(sid)) x += `<w:outlineLvl w:val="${(a.level ?? 1) - 1}"/>`;
-    if (a.sectPr && origin) x += a.sectPr;
+    if (a.sectPr && origin) { if (strips.length) { const e = parseXml(a.sectPr).documentElement; strips.forEach((f) => f(e)); x += toXml(e); } else x += a.sectPr; }
     return `<w:p>${x ? `<w:pPr>${x}</w:pPr>` : ''}${inline(node.content, node, st.r)}</w:p>`;
   };
 
@@ -562,6 +645,7 @@ export async function writeDocx(d: DocData, origin?: Uint8Array, ext = 'docx'): 
     const ids = new Map<number, number>();
     for (const { node, list } of flattenLists(nodes)) {
       if (node.type === 'table') { out += tableXml(node); if (list || nodes[nodes.length - 1] === node) out += '<w:p/>'; continue; }
+      if (node.type === 'toc') { out += toc(node.attrs ?? {}); continue; }
       if (node.type === 'rawBlock') { out += origin ? node.attrs?.xml ?? '' : ''; continue; }
       if (node.type === 'horizontalRule') { out += '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="A6A6A6"/></w:pBdr></w:pPr></w:p>'; continue; }
       if (node.type === 'image' || node.type === 'chart') { out += para({ type: 'paragraph', content: [node] }, ''); continue; }
@@ -596,6 +680,8 @@ export async function writeDocx(d: DocData, origin?: Uint8Array, ext = 'docx'): 
   tw(mar, 'left', d.page.left); tw(mar, 'right', d.page.right);
   if (Math.abs(num(mar, 'top') ?? 0) !== Math.round(d.page.top * 20)) tw(mar, 'top', d.page.top);
   if (Math.abs(num(mar, 'bottom') ?? 0) !== Math.round(d.page.bottom * 20)) tw(mar, 'bottom', d.page.bottom);
+  strips.forEach((f) => f(sect!));
+  if (footDoc) pkg.set(footPart!, footDoc);
   while (body.firstChild) body.removeChild(body.firstChild);
   body.appendChild(dx.createTextNode('@@BODY@@'));
   body.appendChild(sect);

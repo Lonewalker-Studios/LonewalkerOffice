@@ -1,14 +1,15 @@
 import JSZip from 'jszip';
-import { A4, HEADINGS, SLIDE_DEFAULTS, uid, type Chart, type DocData, type Node, type ShapeKind, type Slide, type SlideEl, type SlidesData, type TextDefaults } from '../types';
+import { A4, HEADINGS, SLIDE_DEFAULTS, uid, type Chart, type DocData, type Node, type ShapeKind, type Slide, type SlideEl, type SlidesData, type Strip, type TextDefaults, type Transition } from '../types';
 import { Pkg } from './pkg';
+import { blankStrip, headings, pieces } from './docparts';
 import { chartLabel } from '../chart/model';
 import { odfChartBody, readOdfChart } from './odfchart';
 import { enhancedPath } from './odfpath';
-import { baseFor, cleanFont, flattenLists, nestLists, hex, joinText, marksOf, paraAttrs, paraOf, runOf, safeHref, type Para, type Run } from './rich';
-import { all, attr, dataUrl, esc, kid, kids, num, parseDataUrl, parseXml, round, XML_HEAD } from './xml';
+import { baseFor, cleanFont, flattenLists, nestLists, hex, joinText, marksOf, paraAttrs, paraOf, plainText, runOf, safeHref, type Para, type Run } from './rich';
+import { all, attr, dataUrl, esc, kid, kids, num, parseDataUrl, parseXml, round, toXml, XML_HEAD } from './xml';
 
 const U = 'urn:oasis:names:tc:opendocument:xmlns:';
-export const ODF_NS = `xmlns:office="${U}office:1.0" xmlns:style="${U}style:1.0" xmlns:text="${U}text:1.0" xmlns:table="${U}table:1.0" xmlns:draw="${U}drawing:1.0" xmlns:fo="${U}xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="${U}svg-compatible:1.0" xmlns:presentation="${U}presentation:1.0" xmlns:chart="${U}chart:1.0" xmlns:number="${U}datastyle:1.0" xmlns:of="${U}of:1.2" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"`;
+export const ODF_NS = `xmlns:office="${U}office:1.0" xmlns:style="${U}style:1.0" xmlns:text="${U}text:1.0" xmlns:table="${U}table:1.0" xmlns:draw="${U}drawing:1.0" xmlns:fo="${U}xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="${U}svg-compatible:1.0" xmlns:presentation="${U}presentation:1.0" xmlns:chart="${U}chart:1.0" xmlns:number="${U}datastyle:1.0" xmlns:of="${U}of:1.2" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:config="${U}config:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:smil="${U}smil-compatible:1.0"`;
 
 /** Length to points. */
 export function len(v: string | null | undefined): number | undefined {
@@ -126,7 +127,9 @@ export class Odf {
               else if (kid(e, 'text-box')) for (const x of all(e, 'p')) walk(x, r);
               break;
             }
-            case 'note': case 'annotation': case 'annotation-end': case 'bookmark': case 'bookmark-start': case 'bookmark-end': case 'soft-page-break': case 'tracked-changes': break;
+            case 'note': out.push({ type: 'footnote', attrs: { text: kids(kid(e, 'note-body')).map((x) => x.textContent).join('\n').trim() } }); break;
+            case 'page-number': if (slide) out.push({ type: 'slideNum', marks: marksOf(r, b) }); else walk(e, r); break;
+            case 'annotation': case 'annotation-end': case 'bookmark': case 'bookmark-start': case 'bookmark-end': case 'soft-page-break': case 'tracked-changes': break;
             default: walk(e, r);
           }
         }
@@ -177,7 +180,8 @@ export class Odf {
           const l = list(c, 1, null); return l.content!.length ? [l] : [];
         }
         case 'table': { const t = this.table(c, D, slide); return t ? [t] : []; }
-        case 'section': case 'index-body': case 'table-of-content': case 'illustration-index': case 'alphabetical-index': case 'bibliography': case 'index-title': case 'user-index': case 'table-index': return visit(c);
+        case 'table-of-content': return [{ type: 'toc', attrs: { title: all(c, 'index-title').flatMap((x) => (x.localName === 'index-title' ? kids(x) : [])).map((x) => x.textContent).join(' ') } }];
+        case 'section': case 'index-body': case 'illustration-index': case 'alphabetical-index': case 'bibliography': case 'index-title': case 'user-index': case 'table-index': return visit(c);
         case 'frame': { const ch = this.chart(c); if (ch) return [{ type: 'paragraph', content: [chartNode(ch, c)] }]; const src = this.image(c); return src ? [{ type: 'paragraph', content: [{ type: 'image', attrs: { src, width: Math.round((len(attr(c, 'width')) ?? 200) / 0.75), height: Math.round((len(attr(c, 'height')) ?? 150) / 0.75) } }] }] : []; }
         default: return [];
       }
@@ -228,17 +232,29 @@ export async function readOdt(bytes: Uint8Array): Promise<{ data: DocData; lossy
   const blocks = o.blocks(body, D);
   const lossy: string[] = [];
   const has = (n: string) => all(o.content, n).length > 0;
-  if (kids(kid(master, 'header')).length || kids(kid(master, 'footer')).length) lossy.push('headers and footers');
-  if (has('note')) lossy.push('footnotes');
+  const strip = (k: 'header' | 'footer'): Strip | undefined => {
+    const ps = kids(kid(master, k));
+    if (!ps.length) return undefined;
+    if (ps.length > 1 || ps[0].localName !== 'p' || all(ps[0], 'frame').length || kids(master).some((e) => /^(header|footer)-(left|first)$/.test(e.localName))) lossy.push(`part of the ${k}`);
+    const p = ps.find((x) => x.localName === 'p');
+    if (!p) return undefined;
+    const say = (n: globalThis.Node): string => (n.nodeType === 3 ? (n.nodeValue ?? '').replace(/\s+/g, ' ') : n.nodeType !== 1 ? '' : (n as Element).localName === 'page-number' ? '{page}' : (n as Element).localName === 'page-count' ? '{pages}' : (n as Element).localName === 'tab' ? '\t' : (n as Element).localName === 's' ? ' '.repeat(num(n as Element, 'c') ?? 1) : (n as Element).localName === 'frame' ? '' : Array.from(n.childNodes).map(say).join(''));
+    const t = say(p).split('\t').map((x) => x.trim()), al = o.para(o.chain('paragraph', attr(p, 'style-name')), { align: 'left' } as Para).align;
+    const s: Strip = t.length > 1 ? [t[0], t[1], t.slice(2).join(' ')] : al === 'center' ? ['', t[0], ''] : al === 'right' ? ['', '', t[0]] : [t[0], '', ''];
+    return s.some(Boolean) ? s : undefined;
+  };
+  const header = strip('header'), footer = strip('footer');
+  // The body starts below the header, which has its own height inside the page.
+  const room = (k: string) => { const e = kid(pl, k + '-style', 'header-footer-properties'); return kid(master, k) && attr(kid(master, k), 'display') !== 'false' ? (len(attr(e, 'height')) ?? len(attr(e, 'min-height')) ?? 0) : 0; };
+  if (all(o.content, 'note').some((n) => attr(n, 'note-class') === 'endnote')) lossy.push('endnotes (they become footnotes)');
   if (has('annotation')) lossy.push('comments');
   if (has('tracked-changes')) lossy.push('tracked changes');
   if (has('custom-shape') || all(o.content, 'object').some((e) => !o.chart(e.parentElement!))) lossy.push('drawings and embedded objects');
-  if (has('table-of-content')) lossy.push('automatic table of contents (it becomes plain text)');
   return {
     lossy,
     data: {
-      kind: 'doc', body: { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }, defaults: D,
-      page: { width: len(attr(kid(pl, 'page-layout-properties'), 'page-width')) ?? A4.width, height: len(attr(kid(pl, 'page-layout-properties'), 'page-height')) ?? A4.height, top: g('margin-top') ?? 57, right: g('margin-right') ?? 57, bottom: g('margin-bottom') ?? 57, left: g('margin-left') ?? 57 },
+      kind: 'doc', body: { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }, defaults: D, ...(header ? { header } : {}), ...(footer ? { footer } : {}),
+      page: { width: len(attr(kid(pl, 'page-layout-properties'), 'page-width')) ?? A4.width, height: len(attr(kid(pl, 'page-layout-properties'), 'page-height')) ?? A4.height, top: round((g('margin-top') ?? 57) + room('header'), 1), right: g('margin-right') ?? 57, bottom: round((g('margin-bottom') ?? 57) + room('footer'), 1), left: g('margin-left') ?? 57 },
     },
   };
 }
@@ -248,6 +264,8 @@ export async function readOdt(bytes: Uint8Array): Promise<{ data: DocData; lossy
 /** Collects automatic styles, one per distinct property set. */
 export class AutoStyles {
   private m = new Map<string, string>();
+  /** Notes numbered so far, and the headings a contents list shows. */
+  notes = 0; toc: ReturnType<typeof headings> = [];
   media = new Map<string, { path: string; bytes: Uint8Array; mime: string }>();
   get(family: string, props: string, parent = '', prefix = family[0].toUpperCase(), extra = ''): string {
     const key = `style:family="${family}"${parent ? ` style:parent-style-name="${parent}"` : ''}${extra}>${props}`;
@@ -307,6 +325,8 @@ export function odfBlocks(nodes: Node[], D: TextDefaults, au: AutoStyles, slide 
         return path ? `<draw:frame text:anchor-type="as-char" svg:width="${pt((c.attrs!.width || 300) * 0.75)}" svg:height="${pt((c.attrs!.height || 200) * 0.75)}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>` : '';
       }
       if (c.type === 'chart') { const { chart, width = 480, height = 288 } = c.attrs!; return `<draw:frame text:anchor-type="as-char" svg:width="${pt(width * 0.75)}" svg:height="${pt(height * 0.75)}">${au.chart(chart, width, height)}<svg:title>${esc(chartLabel(chart))}</svg:title></draw:frame>`; }
+      if (c.type === 'slideNum') return inline({ ...n, content: [{ type: 'text', text: '\ue000', marks: c.marks }] }).replace('\ue000', '<text:page-number>1</text:page-number>');
+      if (c.type === 'footnote') { const k = ++au.notes; return `<text:note text:id="ftn${k}" text:note-class="footnote"><text:note-citation>${k}</text:note-citation><text:note-body>${String(c.attrs?.text ?? '').split('\n').map((l) => `<text:p text:style-name="Footnote">${spaces(l)}</text:p>`).join('')}</text:note-body></text:note>`; }
       return c.type === 'rawInline' ? esc(c.attrs?.label ?? '') : '';
     }).join('');
   };
@@ -340,6 +360,7 @@ export function odfBlocks(nodes: Node[], D: TextDefaults, au: AutoStyles, slide 
       case 'image': return block({ type: 'paragraph', content: [n] });
       case 'rawBlock': return n.attrs?.label ? String(n.attrs.label).split('\n').map((l) => `<text:p>${esc(l)}</text:p>`).join('') : '';
       case 'table': return odfTable(n, D, au, slide);
+      case 'toc': return `<text:table-of-content text:name="Contents${++au.notes}" text:protected="true"><text:table-of-content-source text:outline-level="3">${n.attrs?.title ? `<text:index-title-template>${esc(n.attrs.title)}</text:index-title-template>` : ''}</text:table-of-content-source><text:index-body>${n.attrs?.title ? `<text:index-title text:name="Contents_Head${au.notes}"><text:p text:style-name="Standard">${esc(n.attrs.title)}</text:p></text:index-title>` : ''}${au.toc.map((h) => `<text:p text:style-name="${au.get('paragraph', `<style:paragraph-properties fo:margin-left="${pt((h.level - 1) * 14)}" fo:margin-bottom="4pt"/>`, 'Standard')}">${spaces(h.text)}</text:p>`).join('')}</text:index-body></text:table-of-content>`;
       default: return '';
     }
   };
@@ -379,12 +400,12 @@ const LISTS = (() => {
 })();
 
 const CHART_MIME = 'application/vnd.oasis.opendocument.chart';
-export async function odfZip(ext: string, content: string, styles: string, au: AutoStyles, flat: boolean): Promise<Uint8Array> {
+export async function odfZip(ext: string, content: string, styles: string, au: AutoStyles, flat: boolean, settings = ''): Promise<Uint8Array> {
   const base = ({ odt: 'text', ott: 'text-template', fodt: 'text', ods: 'spreadsheet', ots: 'spreadsheet-template', fods: 'spreadsheet', odp: 'presentation', otp: 'presentation-template', fodp: 'presentation', odg: 'graphics', otg: 'graphics-template', fodg: 'graphics' } as Record<string, string>)[ext] ?? 'text';
   const mime = 'application/vnd.oasis.opendocument.' + base;
   const v = 'office:version="1.3"';
   if (flat) {
-    let x = `${XML_HEAD}<office:document ${ODF_NS} ${v} office:mimetype="${mime}">${styles}${content}</office:document>`;
+    let x = `${XML_HEAD}<office:document ${ODF_NS} ${v} office:mimetype="${mime}">${settings}${styles}${content}</office:document>`;
     // One automatic-styles element is allowed: fold the page layout into the content's.
     const m = /<office:automatic-styles>(.*?)<\/office:automatic-styles>/s.exec(styles)?.[1] ?? '';
     if (m) x = x.replace(/<office:automatic-styles>.*?<\/office:automatic-styles>/s, '').replace('<office:automatic-styles>', () => '<office:automatic-styles>' + m);
@@ -400,27 +421,32 @@ export async function odfZip(ext: string, content: string, styles: string, au: A
   const z = new JSZip();
   z.file('mimetype', mime, { compression: 'STORE' });
   z.file('content.xml', `${XML_HEAD}<office:document-content ${ODF_NS} ${v}>${content}</office:document-content>`);
+  if (settings) z.file('settings.xml', `${XML_HEAD}<office:document-settings xmlns:ooo="http://openoffice.org/2004/office" ${ODF_NS} ${v}>${settings}</office:document-settings>`);
   z.file('styles.xml', `${XML_HEAD}<office:document-styles ${ODF_NS} ${v}>${styles}</office:document-styles>`);
   for (const { path, bytes } of au.media.values()) z.file(path, bytes, { createFolders: false });
   au.objects.forEach((b, i) => z.file(`Object ${i + 1}/content.xml`, `${XML_HEAD}<office:document-content ${ODF_NS} ${v}>${b}</office:document-content>`, { createFolders: false }));
   // Office ignores a chart that has no styles part, even an empty one.
   au.objects.forEach((_, i) => z.file(`Object ${i + 1}/styles.xml`, `${XML_HEAD}<office:document-styles ${ODF_NS} ${v}><office:styles/></office:document-styles>`, { createFolders: false }));
   const M = 'manifest:file-entry manifest:full-path';
-  z.file('META-INF/manifest.xml', `${XML_HEAD}<manifest:manifest xmlns:manifest="${U}manifest:1.0" manifest:version="1.3"><${M}="/" manifest:version="1.3" manifest:media-type="${mime}"/><${M}="content.xml" manifest:media-type="text/xml"/><${M}="styles.xml" manifest:media-type="text/xml"/>${[...au.media.values()].map((i) => `<${M}="${i.path}" manifest:media-type="${i.mime}"/>`).join('')}${au.objects.map((_, i) => `<${M}="Object ${i + 1}/" manifest:version="1.3" manifest:media-type="${CHART_MIME}"/><${M}="Object ${i + 1}/content.xml" manifest:media-type="text/xml"/><${M}="Object ${i + 1}/styles.xml" manifest:media-type="text/xml"/>`).join('')}</manifest:manifest>`, { createFolders: false });
+  z.file('META-INF/manifest.xml', `${XML_HEAD}<manifest:manifest xmlns:manifest="${U}manifest:1.0" manifest:version="1.3"><${M}="/" manifest:version="1.3" manifest:media-type="${mime}"/><${M}="content.xml" manifest:media-type="text/xml"/><${M}="styles.xml" manifest:media-type="text/xml"/>${settings ? `<${M}="settings.xml" manifest:media-type="text/xml"/>` : ''}${[...au.media.values()].map((i) => `<${M}="${i.path}" manifest:media-type="${i.mime}"/>`).join('')}${au.objects.map((_, i) => `<${M}="Object ${i + 1}/" manifest:version="1.3" manifest:media-type="${CHART_MIME}"/><${M}="Object ${i + 1}/content.xml" manifest:media-type="text/xml"/><${M}="Object ${i + 1}/styles.xml" manifest:media-type="text/xml"/>`).join('')}</manifest:manifest>`, { createFolders: false });
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
 export async function writeOdt(d: DocData, ext = 'odt'): Promise<Uint8Array> {
   const au = new AutoStyles(), D = d.defaults, P = d.page;
+  au.toc = headings(d.body);
+  const hf = (k: 'header' | 'footer') => { const s = d[k]; return blankStrip(s) ? '' : `<style:${k}><text:p text:style-name="HF">${s!.map((x) => pieces(x).map((p) => (p === '{page}' ? '<text:page-number text:select-page="current">1</text:page-number>' : p === '{pages}' ? '<text:page-count>1</text:page-count>' : spaces(p))).join('')).join('<text:tab/>')}</text:p></style:${k}>`; };
+  const wide = P.width - P.left - P.right, head = hf('header'), foot = hf('footer'), edge = (m: number, on: string) => pt(on ? m / 2 : m), rim = (k: string, m: number, on: string) => (on ? `<style:${k}-style><style:header-footer-properties fo:min-height="${pt(m / 2)}" fo:margin-${k === 'header' ? 'bottom' : 'top'}="0pt"/></style:${k}-style>` : '');
   const body = odfBlocks(d.body.content ?? [], D, au);
   const styles = `<office:styles><style:default-style style:family="paragraph"><style:paragraph-properties style:tab-stop-distance="36pt"/>${textProps({ font: D.font, size: D.size, color: D.color })}</style:default-style><style:style style:name="Standard" style:family="paragraph" style:class="text"><style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="${pt(D.after)}" fo:line-height="${Math.round(D.line * 100)}%"/></style:style>${Object.entries(HEADINGS)
     .map(([n, h]) => `<style:style style:name="Heading_20_${n}" style:display-name="Heading ${n}" style:family="paragraph" style:parent-style-name="Standard" style:next-style-name="Standard" style:default-outline-level="${n}" style:class="text"><style:paragraph-properties fo:margin-top="${h.before}pt" fo:margin-bottom="${h.after}pt" fo:keep-with-next="always"/><style:text-properties fo:font-size="${h.size}pt" fo:color="${h.color}"/></style:style>`)
-    .join('')}</office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(P.width)}" fo:page-height="${pt(P.height)}" style:print-orientation="${P.width > P.height ? 'landscape' : 'portrait'}" fo:margin-top="${pt(P.top)}" fo:margin-bottom="${pt(P.bottom)}" fo:margin-left="${pt(P.left)}" fo:margin-right="${pt(P.right)}"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"/></office:master-styles>`;
+    .join('')}<style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:paragraph-properties fo:margin-bottom="0pt"/><style:text-properties fo:font-size="10pt"/></style:style><style:style style:name="HF" style:display-name="Header and footer" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:paragraph-properties fo:margin-bottom="0pt"><style:tab-stops><style:tab-stop style:position="${pt(wide / 2)}" style:type="center"/><style:tab-stop style:position="${pt(wide)}" style:type="right"/></style:tab-stops></style:paragraph-properties></style:style></office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(P.width)}" fo:page-height="${pt(P.height)}" style:print-orientation="${P.width > P.height ? 'landscape' : 'portrait'}" fo:margin-top="${edge(P.top, head)}" fo:margin-bottom="${edge(P.bottom, foot)}" fo:margin-left="${pt(P.left)}" fo:margin-right="${pt(P.right)}"/>${rim('header', P.top, head)}${rim('footer', P.bottom, foot)}</style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1">${head}${foot}</style:master-page></office:master-styles>`;
   return odfZip(ext, `<office:automatic-styles>${au.xml()}${LISTS}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body>`, styles, au, ext === 'fodt');
 }
 
 /* ---------- presentations and drawings ---------- */
 
+const SMIL: Record<Transition, [string, string]> = { fade: ['fade', 'crossfade'], push: ['pushWipe', 'fromRight'], wipe: ['barWipe', 'leftToRight'], cover: ['slideWipe', 'fromRight'] };
 export async function readOdp(bytes: Uint8Array): Promise<{ data: SlidesData; lossy: string[] }> {
   const o = await Odf.open(bytes);
   const sd = o.styleDoc ?? o.content;
@@ -495,10 +521,13 @@ export async function readOdp(bytes: Uint8Array): Promise<{ data: SlidesData; lo
   const slides = pages.map((p): Slide => {
     const m = masters.get(attr(p, 'master-page-name') ?? '');
     const bg = fillOf(o.chain('drawing-page', attr(p, 'style-name'))) ?? fillOf(o.chain('drawing-page', attr(m, 'style-name'))) ?? '#ffffff';
-    if (all(p, 'anim').length || all(p, 'par').length) lossy.add('animations');
-    if (all(kid(p, 'notes') ?? parseXml('<x/>'), 'p').some((x) => x.textContent)) lossy.add('speaker notes');
+    // LibreOffice repeats the slide's own transition among its animations.
+    if (all(p, 'par').some((x) => kids(x).some((c) => !['par', 'seq', 'transitionFilter'].includes(c.localName)))) lossy.add('animations');
+    const inNotes = kids(kid(p, 'notes')), marked = inNotes.filter((e) => attr(e, 'class') === 'notes');
+    const notes = inNotes.length ? (marked.length ? marked : inNotes).flatMap((e) => all(e, 'p')).map((x) => plainText({ type: 'doc', content: o.blocks(parseXml(`<x ${ODF_NS}>${toXml(x)}</x>`).documentElement, SLIDE_DEFAULTS, [], true) }).trimEnd()).join('\n').trim() : '';
+    const smil = [...o.chain('drawing-page', attr(p, 'style-name')).map((s) => attr(kid(s, 'drawing-page-properties'), 'type')), attr(all(p, 'transitionFilter')[0], 'type')].filter(Boolean).pop(), transition = (Object.keys(SMIL) as Transition[]).find((k) => SMIL[k][0] === smil);
     // Master-page artwork is part of the slide's look; keep it as ordinary shapes.
-    return { id: uid(), bg, els: [...(m ? shapes(m, true) : []), ...shapes(p, false)] };
+    return { id: uid(), bg, ...(notes ? { notes } : {}), ...(transition ? { transition } : {}), els: [...(m ? shapes(m, true) : []), ...shapes(p, false)] };
   });
   return { data: { kind: 'slides', w: round(w), h: round(h), slides: slides.length ? slides : [{ id: uid(), bg: '#ffffff', els: [] }] }, lossy: [...lossy] };
 }
@@ -554,7 +583,7 @@ export async function writeOdp(d: SlidesData, ext = 'odp'): Promise<Uint8Array> 
     const [t, path] = geo[e.shape ?? 'rect'] ?? geo.rect;
     return `<draw:custom-shape draw:style-name="${st}" ${box}>${text}<draw:enhanced-geometry svg:viewBox="0 0 21600 21600" draw:type="${t}" draw:enhanced-path="${path}"/></draw:custom-shape>`;
   };
-  const pages = d.slides.map((s, i) => `<draw:page draw:name="page${i + 1}" draw:style-name="${au.get('drawing-page', `<style:drawing-page-properties ${fill(s.bg)} draw:background-size="full"/>`, '', 'dp')}" draw:master-page-name="Default">${[...(s.decor ?? []), ...s.els].map(el).join('')}</draw:page>`).join('');
+  const pages = d.slides.map((s, i) => `<draw:page draw:name="page${i + 1}" draw:style-name="${au.get('drawing-page', `<style:drawing-page-properties ${fill(s.bg)} draw:background-size="full"${s.transition ? ` presentation:transition-speed="medium" smil:type="${SMIL[s.transition][0]}" smil:subtype="${SMIL[s.transition][1]}"` : ''}/>`, '', 'dp')}" draw:master-page-name="Default">${[...(s.decor ?? []), ...s.els].map(el).join('')}${s.notes && !drawing ? `<presentation:notes><draw:frame presentation:class="notes" svg:x="60pt" svg:y="380pt" svg:width="480pt" svg:height="360pt"><draw:text-box>${s.notes.split('\n').map((l) => `<text:p>${spaces(l)}</text:p>`).join('')}</draw:text-box></draw:frame></presentation:notes>` : ''}</draw:page>`).join('');
   const styles = `<office:styles>${bgs.join('')}<style:default-style style:family="graphic"><style:paragraph-properties/><style:text-properties fo:font-size="18pt"/></style:default-style></office:styles><office:automatic-styles><style:page-layout style:name="PM1"><style:page-layout-properties fo:margin="0pt" fo:page-width="${P(d.w)}" fo:page-height="${P(d.h)}" style:print-orientation="${d.w > d.h ? 'landscape' : 'portrait'}"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="PM1"/></office:master-styles>`;
   const tag = drawing ? 'drawing' : 'presentation';
   return odfZip(ext, `<office:automatic-styles>${au.xml()}${LISTS}</office:automatic-styles><office:body><office:${tag}>${pages}</office:${tag}></office:body>`, styles, au, ext.startsWith('f'));

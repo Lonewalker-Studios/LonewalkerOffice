@@ -370,6 +370,11 @@ export class Calc {
     }
     return this.memo.get(key) ?? null;
   }
+  /** Work out a formula that isn't in a cell. */
+  run(f: string, si: number, r: number, c: number): Val {
+    const tree = ast(f);
+    try { return isErr(tree) ? tree : one(this.ev(tree, si, r, c)); } catch (e) { return e instanceof FErr ? e : new FErr('#VALUE!'); }
+  }
   private compute(tree: Ast | FErr, si: number, r: number, c: number, cell: Cell): Val {
     let v: Val;
     try { v = isErr(tree) ? tree : one(this.ev(tree, si, r, c)); } catch (e) { v = e instanceof FErr ? e : new FErr('#VALUE!'); }
@@ -570,6 +575,10 @@ export function parseInput(s: string): { v: Scalar; nf?: string } {
 const DMY = (() => { try { return new Date(2020, 11, 25).toLocaleDateString().startsWith('25'); } catch { return false; } })();
 
 export function makeCell(input: string, old: Cell | undefined, styles: CellStyle[]): { cell: Cell | undefined; nf?: string } {
+  const m = typed(input, old, styles);
+  return old?.n ? { ...m, cell: { ...m.cell, n: old.n } } : m; // a note stays with its cell
+}
+function typed(input: string, old: Cell | undefined, styles: CellStyle[]): { cell: Cell | undefined; nf?: string } {
   const s = old?.s;
   const text = styles[s ?? 0]?.nf === '@';
   if (input === '') return { cell: s ? { s } : undefined };

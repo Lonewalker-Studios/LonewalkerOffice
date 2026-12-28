@@ -1,3 +1,5 @@
+import { filteredOut } from '../sheet/rules';
+import { nextOf, readExtras, writeExtras } from './xlsx-extras';
 import * as XLSX from 'xlsx';
 import type { Border, Cell, CellStyle, Row, Scalar, Sheet, SheetChart, SheetData } from '../types';
 import { uid } from '../types';
@@ -34,11 +36,12 @@ function themeColors(d: Document | undefined): string[] {
   return s ? ['lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'].map(g) : [];
 }
 
-function readStyles(d: Document | undefined, theme: string[]): CellStyle[] {
+type ColorOf = (e: Element | null) => string | undefined;
+function readStyles(d: Document | undefined, theme: string[]): { styles: CellStyle[]; dxfs: CellStyle[]; color: ColorOf } {
   const root = d?.documentElement;
-  if (!root) return [{}];
+  if (!root) return { styles: [{}], dxfs: [], color: () => undefined };
   const pal = kids(kid(root, 'colors', 'indexedColors'), 'rgbColor').map((c) => '#' + (attr(c, 'rgb') ?? '').slice(-6).toLowerCase());
-  const color = (e: Element | null): string | undefined => {
+  const color: ColorOf = (e) => {
     if (!e) return undefined;
     const c = attr(e, 'rgb'), t = num(e, 'theme'), i = num(e, 'indexed');
     const base = c ? '#' + c.slice(-6).toLowerCase() : t != null ? theme[t] : i != null && i < 64 ? (pal[i] ?? PALETTE[i]) : undefined;
@@ -48,23 +51,28 @@ function readStyles(d: Document | undefined, theme: string[]): CellStyle[] {
   const nfs: Record<number, string> = { ...BUILTIN };
   for (const n of kids(kid(root, 'numFmts'))) nfs[num(n, 'numFmtId')!] = attr(n, 'formatCode') ?? '';
   const yes = (e: Element | null) => !!e && !['0', 'false', 'none'].includes(attr(e, 'val') ?? '1');
-  const fonts = kids(kid(root, 'fonts')).map((f): CellStyle => ({ b: yes(kid(f, 'b')), i: yes(kid(f, 'i')), u: yes(kid(f, 'u')), s: yes(kid(f, 'strike')), color: color(kid(f, 'color')), font: attr(kid(f, 'name'), 'val') ?? undefined, size: num(kid(f, 'sz'), 'val') }));
+  const fontOf = (f: Element): CellStyle => ({ b: yes(kid(f, 'b')), i: yes(kid(f, 'i')), u: yes(kid(f, 'u')), s: yes(kid(f, 'strike')), color: color(kid(f, 'color')), font: attr(kid(f, 'name'), 'val') ?? undefined, size: num(kid(f, 'sz'), 'val') });
+  const fonts = kids(kid(root, 'fonts')).map(fontOf);
   const fills = kids(kid(root, 'fills')).map((f) => { const p = kid(f, 'patternFill'); if (!p) return color(all(f, 'color')[0]); const t = attr(p, 'patternType'); return t && t !== 'none' ? color(kid(p, 'fgColor')) ?? (t === 'solid' ? undefined : '#d9d9d9') : undefined; });
-  const borders = kids(kid(root, 'borders')).map((b) => {
+  const borderOf = (b: Element) => {
     const o: NonNullable<CellStyle['border']> = {};
     for (const [k, n] of [['t', 'top'], ['r', 'right'], ['b', 'bottom'], ['l', 'left']] as const) { const e = kid(b, n), w = attr(e, 'style'); if (w && w !== 'none') o[k] = { w, c: color(kid(e, 'color')) ?? '#000000' }; }
     return Object.keys(o).length ? o : undefined;
-  });
+  };
+  const borders = kids(kid(root, 'borders')).map(borderOf), full = (s: CellStyle) => Object.fromEntries(Object.entries(s).filter(([, q]) => q != null && q !== false)) as CellStyle;
+  // Styles of colour rules say only what they change.
+  const dxfs = kids(kid(root, 'dxfs'), 'dxf').map((x) => { const f = kid(x, 'font'), p = kid(x, 'fill', 'patternFill'), b = kid(x, 'border'), t = attr(p, 'patternType'); return full({ ...(f ? fontOf(f) : {}), bg: t === 'none' ? undefined : color(kid(p, 'bgColor')) ?? color(kid(p, 'fgColor')), border: b ? borderOf(b) : undefined, nf: attr(kid(x, 'numFmt'), 'formatCode') ?? undefined }); });
   const base = fonts[0] ?? {};
-  return kids(kid(root, 'cellXfs'), 'xf').map((x, i) => {
+  const styles = kids(kid(root, 'cellXfs'), 'xf').map((x, i) => {
     const f = fonts[num(x, 'fontId') ?? 0] ?? {}, al = kid(x, 'alignment'), h = attr(al, 'horizontal'), v = attr(al, 'vertical');
     const s: CellStyle = {
       xf: i, b: f.b, i: f.i, u: f.u, s: f.s, color: f.color === '#000000' ? undefined : f.color, font: f.font === base.font && i === 0 ? undefined : f.font, size: f.size,
       bg: fills[num(x, 'fillId') ?? 0], border: borders[num(x, 'borderId') ?? 0], nf: nfs[num(x, 'numFmtId') ?? 0],
       align: h === 'left' || h === 'center' || h === 'right' ? h : h === 'centerContinuous' ? 'center' : undefined, valign: v === 'top' ? 'top' : v === 'center' ? 'middle' : undefined, wrap: attr(al, 'wrapText') === '1' || attr(al, 'wrapText') === 'true',
     };
-    return Object.fromEntries(Object.entries(s).filter(([, q]) => q != null && q !== false)) as CellStyle;
+    return full(s);
   });
+  return { styles, dxfs, color };
 }
 const PX = 7; // width of "0" in Calibri 11
 
@@ -73,7 +81,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<{ data: SheetData; lo
   const main = pkg.rel('', 'officeDocument') ?? 'xl/workbook.xml';
   const wb = pkg.xml(main);
   if (!wb) throw new Error('This file is damaged and could not be opened.');
-  const styles = readStyles(pkg.xml(pkg.rel(main, 'styles')), themeColors(pkg.xml(pkg.rel(main, 'theme'))));
+  const { styles, dxfs, color } = readStyles(pkg.xml(pkg.rel(main, 'styles')), themeColors(pkg.xml(pkg.rel(main, 'theme'))));
   const text = (e: Element) => kids(e).map((c) => (c.localName === 't' ? c.textContent : c.localName === 'r' ? kid(c, 't')?.textContent ?? '' : '')).join('').replace(/_x([0-9A-Fa-f]{4})_/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
   const strings = kids(pkg.xml(pkg.rel(main, 'sharedStrings'))?.documentElement, 'si').map(text);
   const d1904 = ['1', 'true'].includes(attr(kid(wb.documentElement, 'workbookPr'), 'date1904') ?? '');
@@ -122,6 +130,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<{ data: SheetData; lo
       if (Object.keys(row).length) s.rows[ri] = row;
     }
     for (const m of kids(kid(x, 'mergeCells'))) { const g = parseRange(attr(m, 'ref') ?? ''); if (g) s.merges.push(g); }
+    readExtras(pkg, rel.target, x, s, color, dxfs, text);
     const dp = pkg.rel(rel.target, 'drawing'), dr = pkg.xml(dp)?.documentElement;
     if (dp && dr) {
       const charts = anchors(pkg, dp, dr, s).map(({ part, box }): SheetChart => { scheme ??= schemeColors(pkg.xml(pkg.rel(main, 'theme'))); let chart = null; try { chart = readChart(pkg.xml(part), scheme); } catch { /* keep it, undrawn */ } return { id: uid(), ...box, chart, part, was: JSON.stringify([box, chart]) }; });
@@ -203,7 +212,7 @@ export async function writeXlsx(b: SheetData, origin?: Uint8Array, ext = 'xlsx')
   const main = pkg.rel('', 'officeDocument') ?? 'xl/workbook.xml';
   const wb = pkg.xml(main)!, root = wb.documentElement;
   const sp = pkg.rel(main, 'styles') ?? 'xl/styles.xml', sd = pkg.xml(sp) ?? parseXml(blankXlsx().text('xl/styles.xml')!);
-  const orig = origin ? readStyles(sd, themeColors(pkg.xml(pkg.rel(main, 'theme')))) : [];
+  const orig = origin ? readStyles(sd, themeColors(pkg.xml(pkg.rel(main, 'theme')))).styles : [];
 
   // Append styles that aren't in the file yet; existing ones keep their index.
   const add = (list: string, xml: string) => {
@@ -250,11 +259,16 @@ export async function writeXlsx(b: SheetData, origin?: Uint8Array, ext = 'xlsx')
     const prot = kid(oldXf, 'protection');
     xfMemo[i] = part('cellXfs', `<xf numFmtId="${nf}" fontId="${font}" fillId="${fill}" borderId="${bd}" xfId="${attr(oldXf, 'xfId') ?? 0}" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${al ? `<alignment ${al}/>` : ''}${prot ? toXml(prot) : ''}</xf>`);
   }
-  pkg.set(sp, sd);
+  const dxf = (s: CellStyle): number => {
+    let l = kid(sd.documentElement, 'dxfs');
+    if (!l) { l = sd.createElementNS(sd.documentElement.namespaceURI, 'dxfs'); sd.documentElement.insertBefore(l, kids(sd.documentElement).find((k) => ['tableStyles', 'colors', 'extLst'].includes(k.localName)) ?? null); }
+    const c = (x: string) => `rgb="FF${x.slice(1).toUpperCase()}"`, side = (n: string, e?: Border) => (e ? `<${n} style="${esc(e.w)}"><color ${c(e.c)}/></${n}>` : ''), font = `${s.b ? '<b/>' : ''}${s.i ? '<i/>' : ''}${s.s ? '<strike/>' : ''}${s.u ? '<u/>' : ''}${s.color ? `<color ${c(s.color)}/>` : ''}`;
+    return part('dxfs', `<dxf>${font ? `<font>${font}</font>` : ''}${s.nf ? `<numFmt numFmtId="${fmtId(s.nf)}" formatCode="${esc(s.nf)}"/>` : ''}${s.bg ? `<fill><patternFill patternType="solid"><fgColor ${c(s.bg)}/><bgColor ${c(s.bg)}/></patternFill></fill>` : ''}${s.border ? `<border>${side('left', s.border.l)}${side('right', s.border.r)}${side('top', s.border.t)}${side('bottom', s.border.b)}</border>` : ''}</dxf>`);
+  };
 
   const calc = new Calc(b);
   const sheetData = (si: number): string => {
-    const s = b.sheets[si], idx = new Set([...Object.keys(s.rows), ...Object.keys(s.rowH)].map(Number));
+    const s = b.sheets[si], out = filteredOut(b, calc, si), idx = new Set([...Object.keys(s.rows), ...Object.keys(s.rowH), ...out].map(Number));
     return `<sheetData>${[...idx].sort((x, y) => x - y).map((r) => {
       const row = s.rows[r] ?? {}, h = s.rowH[r];
       const cells = Object.keys(row).map(Number).sort((x, y) => x - y).map((c) => {
@@ -270,7 +284,7 @@ export async function writeXlsx(b: SheetData, origin?: Uint8Array, ext = 'xlsx')
         if (origin && x.ss != null) return `${head} t="s"><v>${x.ss}</v></c>`;
         return `${head} t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`;
       }).join('');
-      return `<row r="${r + 1}"${h != null ? (h === 0 ? ' hidden="1"' : ` ht="${round(h * 0.75)}" customHeight="1"`) : ''}>${cells}</row>`;
+      return `<row r="${r + 1}"${h ? ` ht="${round(h * 0.75)}" customHeight="1"` : ''}${h === 0 || out.has(r) ? ' hidden="1"' : ''}>${cells}</row>`;
     }).join('')}</sheetData>`;
   };
   const cols = (s: Sheet) => { const k = Object.keys(s.colW).map(Number).sort((x, y) => x - y); return k.length ? `<cols>${k.map((c) => `<col min="${c + 1}" max="${c + 1}" width="${round(Math.max(0, s.colW[c] - 5) / PX, 4)}"${s.colW[c] === 0 ? ' hidden="1"' : ''} customWidth="1"/>`).join('')}</cols>` : ''; };
@@ -282,46 +296,51 @@ export async function writeXlsx(b: SheetData, origin?: Uint8Array, ext = 'xlsx')
   const order: Element[] = [], keep = new Set<string>();
   b.sheets.forEach((s, i) => {
     let el = s.part ? byPart.get(s.part) : undefined;
-    if (el && !keep.has(s.part!)) {
-      keep.add(s.part!);
-      const d = pkg.xml(s.part!)!, x = d.documentElement;
-      // Swap the parts we edit and leave everything else (charts, rules, print setup) in place.
-      const put = (name: string, xml: string, before: string[]) => {
-        const e = kid(x, name);
-        const mark = d.createTextNode(`@@${name}@@`);
-        if (e) x.replaceChild(mark, e); else { const ref = kids(x).find((k) => before.includes(k.localName)) ?? null; x.insertBefore(mark, ref); }
-        return [`@@${name}@@`, xml] as const;
-      };
-      const AFTER = ['sheetProtection', 'protectedRanges', 'scenarios', 'autoFilter', 'sortState', 'dataConsolidate', 'customSheetViews'];
-      const TAIL = ['phoneticPr', 'conditionalFormatting', 'dataValidations', 'hyperlinks', 'printOptions', 'pageMargins', 'pageSetup', 'headerFooter', 'rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'drawingHF', 'legacyDrawing', 'legacyDrawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
-      const reps = [put('cols', cols(s), ['sheetData']), put('mergeCells', merges(s), TAIL), put('sheetData', sheetData(i), [...AFTER, ...TAIL])];
-      kid(x, 'dimension')?.remove();
-      const dp = writeCharts(pkg, s.part!, s, b, calc);
-      if (dp) { const e = d.createElementNS(x.namespaceURI, 'drawing'); e.setAttributeNS(RNS, 'r:id', pkg.addRel(s.part!, 'drawing', dp)); x.insertBefore(e, kids(x).find((k) => TAIL.slice(TAIL.indexOf('drawing') + 1).includes(k.localName)) ?? null); }
-      let out = toXml(x);
-      for (const [m, v] of reps) out = out.replace(m, () => v);
-      pkg.set(s.part!, XML_HEAD + out);
-    } else {
-      const path = pkg.free('xl/worksheets/sheet', '.xml');
-      pkg.set(path, `${XML_HEAD}<worksheet xmlns="${NS}" xmlns:r="${RNS}"><sheetFormatPr defaultRowHeight="15"/>${cols(s)}${sheetData(i)}${merges(s)}@@drawing@@</worksheet>`);
-      const dp = writeCharts(pkg, path, s, b, calc);
-      pkg.set(path, pkg.text(path)!.replace('@@drawing@@', dp ? `<drawing r:id="${pkg.addRel(path, 'drawing', dp)}"/>` : ''));
+    let path = s.part!;
+    if (!el || keep.has(path)) {
+      path = pkg.free('xl/worksheets/sheet', '.xml');
+      pkg.set(path, `${XML_HEAD}<worksheet xmlns="${NS}" xmlns:r="${RNS}"><sheetFormatPr defaultRowHeight="15"/><sheetData/></worksheet>`);
       pkg.addType(path, CT + 'spreadsheetml.worksheet+xml');
       el = wb.createElementNS(root.namespaceURI, 'sheet');
       el.setAttribute('sheetId', String(nextId++));
       el.setAttributeNS(RNS, 'r:id', pkg.addRel(main, 'worksheet', path));
+    } else keep.add(path);
+    {
+      const d = pkg.xml(path)!, x = d.documentElement;
+      writeExtras(pkg, path, x, path === s.part ? s : { ...s, part: undefined }, dxf);
+      // Swap the parts we edit and leave everything else (charts, rules, print setup) in place.
+      const put = (name: string, xml: string) => {
+        const e = kid(x, name);
+        const mark = d.createTextNode(`@@${name}@@`);
+        if (e) x.replaceChild(mark, e); else x.insertBefore(mark, nextOf(x, name));
+        return [`@@${name}@@`, xml] as const;
+      };
+      const reps = [put('cols', cols(s)), put('sheetData', sheetData(i)), put('mergeCells', merges(s))];
+      kid(x, 'dimension')?.remove();
+      const dp = writeCharts(pkg, path, s, b, calc);
+      if (dp) { const e = d.createElementNS(x.namespaceURI, 'drawing'); e.setAttributeNS(RNS, 'r:id', pkg.addRel(path, 'drawing', dp)); x.insertBefore(e, nextOf(x, 'drawing')); }
+      let out = toXml(x);
+      for (const [m, v] of reps) out = out.replace(m, () => v);
+      pkg.set(path, XML_HEAD + out);
     }
     el.setAttribute('name', s.name);
     if (s.hidden) el.getAttribute('state') || el.setAttribute('state', 'hidden'); else el.removeAttribute('state');
     order.push(el);
   });
+  pkg.set(sp, sd);
   const gone = old.filter((e) => !order.includes(e) && [...byPart].some(([p, x]) => x === e && pkg.rels(main).find((r) => r.target === p)?.type === 'worksheet'));
   // Chart sheets and other sheet kinds we don't show stay where they were, at the end.
   const others = old.filter((e) => !order.includes(e) && !gone.includes(e));
   for (const e of gone) { const id = e.getAttributeNS(RNS, 'id')!; pkg.delete(rels.get(id)!); pkg.removeRel(main, id); }
   const final = [...order, ...others];
-  const dn = kid(root, 'definedNames');
-  for (const n of kids(dn)) { const l = num(n, 'localSheetId'); if (l == null) { const v = b.names?.[attr(n, 'name') ?? '']; if (v != null) n.textContent = v; continue; } const k = final.indexOf(old[l]); if (k < 0) n.remove(); else n.setAttribute('localSheetId', String(k)); }
+  let dn = kid(root, 'definedNames');
+  for (const n of kids(dn)) { const l = num(n, 'localSheetId'); const nm = attr(n, 'name') ?? ''; if (l == null) { const v = b.names?.[nm]; if (v != null) n.textContent = v; else if (!nm.startsWith('_xlnm')) n.remove(); continue; } const sh = b.sheets.find((s) => s.part && byPart.get(s.part) === old[l]); if (nm === '_xlnm._FilterDatabase' && sh?.was && sh.was.filter !== JSON.stringify(sh.filter ?? null)) { n.remove(); continue; } const k = final.indexOf(old[l]); if (k < 0) n.remove(); else n.setAttribute('localSheetId', String(k)); }
+  const known = new Set(kids(dn).filter((n) => attr(n, 'localSheetId') == null).map((n) => attr(n, 'name')));
+  for (const [k, v] of Object.entries(b.names ?? {})) if (!known.has(k)) {
+    if (!dn) { dn = wb.createElementNS(root.namespaceURI, 'definedNames'); root.insertBefore(dn, kids(root).find((q) => ['calcPr', 'oleSize', 'customWorkbookViews', 'pivotCaches', 'smartTagPr', 'smartTagTypes', 'webPublishing', 'fileRecoveryPr', 'webPublishObjects', 'extLst'].includes(q.localName)) ?? null); }
+    const n = wb.createElementNS(root.namespaceURI, 'definedName');
+    n.setAttribute('name', k); n.textContent = v; dn.appendChild(n);
+  }
   if (dn && !kids(dn).length) dn.remove();
   while (list.firstChild) list.removeChild(list.firstChild);
   for (const e of final) list.appendChild(e);
@@ -341,6 +360,7 @@ export async function writeXlsx(b: SheetData, origin?: Uint8Array, ext = 'xlsx')
 
 /* ---------- everything else goes through SheetJS ---------- */
 
+const NOTE = (c: XLSX.CellObject) => (c.c as { t?: string }[] | undefined)?.map((x) => x.t ?? '').join('\n').trim();
 export function readOther(bytes: Uint8Array, ext: string): { data: SheetData; lossy: string[] } {
   let wb: XLSX.WorkBook;
   const textual = ['csv', 'tsv', 'tab', 'txt'].includes(ext);
@@ -356,6 +376,8 @@ export function readOther(bytes: Uint8Array, ext: string): { data: SheetData; lo
     const s: Sheet = { id: uid(), name, rows: {}, colW: {}, rowH: {}, merges: (ws['!merges'] ?? []).map((m) => ({ r1: m.s.r, c1: m.s.c, r2: m.e.r, c2: m.e.c })), ...(wb.Workbook?.Sheets?.[i]?.Hidden ? { hidden: true } : {}) };
     (ws['!cols'] ?? []).forEach((c, k) => { if (c) s.colW[k] = c.hidden ? 0 : Math.round(c.wpx ?? 72); });
     (ws['!rows'] ?? []).forEach((c, k) => { if (c && (c.hidden || c.hpx)) s.rowH[k] = c.hidden ? 0 : Math.round(c.hpx ?? 20); });
+    const fl = ws['!autofilter'] && parseRange(ws['!autofilter'].ref);
+    if (fl) s.filter = { ...fl, cols: {} };
     for (const k in ws) {
       const at = k[0] === '!' ? null : parseA1(k);
       if (!at) continue;
@@ -366,11 +388,13 @@ export function readOther(bytes: Uint8Array, ext: string): { data: SheetData; lo
       if (textual && typeof cell.v === 'string') cell.v = csvValue(cell.v);
       if (x.f) cell.f = x.f;
       if (nf) { nf = nf.replace(/\\ /g, ' '); if (!byNf.has(nf)) byNf.set(nf, styles.push({ nf }) - 1); cell.s = byNf.get(nf); }
-      if (cell.v != null || cell.f != null) (s.rows[at.r] ??= {})[at.c] = cell;
+      if (NOTE(x)) cell.n = NOTE(x);
+      if (cell.v != null || cell.f != null || cell.n) (s.rows[at.r] ??= {})[at.c] = cell;
     }
     return [s];
   });
-  return { data: { kind: 'sheet', sheets: sheets.length ? sheets : [{ id: uid(), name: 'Sheet1', rows: {}, colW: {}, rowH: {}, merges: [] }], styles }, lossy: textual ? [] : ['colours, fonts, borders and charts'] };
+  const names = Object.fromEntries((wb.Workbook?.Names ?? []).filter((n) => n.Sheet == null && n.Ref && !/^_xlnm|^_/.test(n.Name)).map((n) => [n.Name, n.Ref.replace(/^=/, '')]));
+  return { data: { kind: 'sheet', ...(Object.keys(names).length ? { names } : {}), sheets: sheets.length ? sheets : [{ id: uid(), name: 'Sheet1', rows: {}, colW: {}, rowH: {}, merges: [] }], styles }, lossy: textual ? [] : ['colours, fonts, borders and charts'] };
 }
 /** Plain numbers become numbers; IDs with leading zeros and very long digit strings stay text. */
 const csvValue = (v: string): Scalar => (/^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(v.trim()) ? +v : v);
@@ -393,15 +417,18 @@ export function writeOther(b: SheetData, ext: string, sheet = 0): Uint8Array {
       const o: any = v instanceof FErr ? { t: 'e', v: ({ '#NULL!': 0, '#DIV/0!': 7, '#VALUE!': 15, '#REF!': 23, '#NAME?': 29, '#NUM!': 36, '#N/A': 42 } as Record<string, number>)[v.code] ?? 15, w: v.code } : { t: typeof v === 'number' ? 'n' : typeof v === 'boolean' ? 'b' : 's', v };
       if (x.f != null && !textual) o.f = x.f;
       if (z) o.z = z;
+      if (x.n && !textual) o.c = [{ a: '', t: x.n }];
       ws[a1(+r, +c)] = o;
       mr = Math.max(mr, +r); mc = Math.max(mc, +c);
     }
     ws['!ref'] = `A1:${a1(mr, mc)}`;
     if (s.merges.length) ws['!merges'] = s.merges.map((m) => ({ s: { r: m.r1, c: m.c1 }, e: { r: m.r2, c: m.c2 } }));
+    if (s.filter) ws['!autofilter'] = { ref: `${a1(s.filter.r1, s.filter.c1)}:${a1(s.filter.r2, s.filter.c2)}` };
     const n = Math.max(-1, ...Object.keys(s.colW).map(Number));
     if (n >= 0) ws['!cols'] = Array.from({ length: n + 1 }, (_, i) => (s.colW[i] != null ? { wpx: s.colW[i], hidden: s.colW[i] === 0 } : { wpx: 72 }));
     XLSX.utils.book_append_sheet(wb, ws, s.name.slice(0, 31));
   });
+  if (!textual && b.names) wb.Workbook = { ...wb.Workbook, Names: Object.entries(b.names).map(([Name, Ref]) => ({ Name, Ref })) };
   if (textual) return new TextEncoder().encode('\ufeff' + XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { FS: ext === 'tsv' ? '\t' : ',' }));
   return new Uint8Array(XLSX.write(wb, { type: 'array', bookType: (ext === 'xlt' || ext === 'xla' ? 'xls' : ext) as XLSX.BookType, compression: true }));
 }

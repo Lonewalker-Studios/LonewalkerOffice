@@ -156,6 +156,7 @@ export function plainText(n: Node | undefined): string {
   if (!n) return '';
   if (n.type === 'text') return n.text ?? '';
   if (n.type === 'hardBreak') return '\n';
+  if (n.type === 'slideNum') return '#';
   const inner = (n.content ?? []).map(plainText);
   if (n.type === 'tableRow') return inner.map((t) => t.trim()).join('\t') + '\n';
   return inner.join('') + (n.type === 'paragraph' || n.type === 'heading' || n.type === 'codeBlock' ? '\n' : '');
@@ -228,6 +229,10 @@ export function toHtml(n: Node): string {
       const bg = hex(a.background);
       return `<td${a.colspan > 1 ? ` colspan="${+a.colspan}"` : ''}${a.rowspan > 1 ? ` rowspan="${+a.rowspan}"` : ''}${bg ? ` style="background-color:${bg}"` : ''}>${inner()}</td>`;
     }
+    // Numbers and entries are filled in by docHtml, which sees the whole document.
+    case 'footnote': return `<sup class="fn" data-text="${esc(a.text)}"></sup>`;
+    case 'slideNum': return toHtml({ type: 'text', text: '\ue000', marks: n.marks }).replace('\ue000', '<span class="slide-num"></span>');
+    case 'toc': return `<div class="toc" title="${esc(a.title)}"></div>`;
     case 'rawInline': case 'rawBlock': return a.label ? `<span class="raw">${esc(a.label)}</span>` : '';
     default: return inner();
   }

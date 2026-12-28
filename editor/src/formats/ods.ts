@@ -1,6 +1,8 @@
 import { resolveChart } from '../chart/model';
 import { uid, type Border, type CellStyle, type SheetChart, type SheetData } from '../types';
-import { Calc, FErr, format, isDateFmt, tokenize } from '../sheet/formula';
+import { Calc, FErr, format, isDateFmt } from '../sheet/formula';
+import { filteredOut, inside } from '../sheet/rules';
+import { odsConds, odsFilters, odsSettings, odsValids, readOdsExtras, toOf } from './ods-extras';
 import { DEF_H, DEF_W, styleIndex, used } from '../sheet/ops';
 import { AutoStyles, len, Odf, odfZip, spaces, textProps } from './odf';
 import { hex } from './rich';
@@ -100,27 +102,15 @@ export async function readOds(bytes: Uint8Array, ext: string): Promise<{ data: S
     }
     if (charts.length) data = { ...data, sheets: data.sheets.map((q, i) => (i === si ? { ...q, charts } : q)) };
   });
-  const lossy: string[] = [];
+  const lossy: string[] = [], lost = readOdsExtras(o, data, tables, look);
   if (all(o.content, 'object').some((e) => !o.chart(e.parentElement!, true))) lossy.push('some charts and embedded objects');
   if (all(o.content, 'image').length) lossy.push('pictures');
-  if (all(o.content, 'annotation').length) lossy.push('comments');
-  if (all(o.content, 'content-validation').length) lossy.push('data validation');
-  if (all(o.content, 'conditional-format').length) lossy.push('conditional formatting');
+  if (lost.valids) lossy.push('some data validation');
+  if (lost.conds) lossy.push('some conditional formatting');
   if (all(o.content, 'data-pilot-table').length) lossy.push('pivot tables');
   return { data, lossy };
 }
 
-/** A1-style formula -> OpenFormula. */
-function toOf(f: string): string {
-  try {
-    return 'of:=' + tokenize(f).map((t) => {
-      if (t.k === 'op' && t.s === ',') return ';';
-      if (t.k !== 'ref') return t.s;
-      const i = t.s.lastIndexOf('!');
-      return `[${t.s.slice(i + 1).split(':').map((x, k) => (k === 0 && i > 0 ? '$' + t.s.slice(0, i) : '') + '.' + x).join(':')}]`;
-    }).join('');
-  } catch { return 'of:=' + f; }
-}
 const DATE_TOK: Record<string, string> = { yyyy: '<number:year number:style="long"/>', yy: '<number:year/>', mmmm: '<number:month number:style="long" number:textual="true"/>', mmm: '<number:month number:textual="true"/>', mm: '<number:month number:style="long"/>', m: '<number:month/>', dddd: '<number:day-of-week number:style="long"/>', ddd: '<number:day-of-week/>', dd: '<number:day number:style="long"/>', d: '<number:day/>', hh: '<number:hours number:style="long"/>', h: '<number:hours/>', MM: '<number:minutes number:style="long"/>', M: '<number:minutes/>', ss: '<number:seconds number:style="long"/>', s: '<number:seconds/>', 'am/pm': '<number:am-pm/>' };
 /** Excel number format -> ODF number style. Uses the first section of the code. */
 function numStyle(name: string, nf: string): string {
@@ -152,18 +142,21 @@ function numStyle(name: string, nf: string): string {
 export async function writeOds(b: SheetData, ext = 'ods'): Promise<Uint8Array> {
   const au = new AutoStyles(), calc = new Calc(b), nfs = new Map<string, string>();
   const pt = (px: number) => `${round(px * 0.75)}pt`;
-  const cellStyle = b.styles.map((s, i) => {
-    if (!i && !Object.keys(s).length) return '';
+  const named: string[] = [];
+  const look = (s: CellStyle): [string, string] => {
     let nn = '';
     if (s.nf && s.nf !== 'General') { if (!nfs.has(s.nf)) nfs.set(s.nf, `N${100 + nfs.size}`); nn = ` style:data-style-name="${nfs.get(s.nf)}"`; }
     const bd = (n: string, x?: Border) => (x ? ` fo:border-${n}="${x.w === 'thick' ? 2.5 : x.w === 'medium' ? 1.75 : x.w === 'double' ? 2.5 : 0.75}pt ${['double', 'dashed', 'dotted'].includes(x.w) ? x.w : 'solid'} ${x.c}"` : '');
     const cp = `${s.bg ? ` fo:background-color="${s.bg}"` : ''}${s.wrap ? ' fo:wrap-option="wrap"' : ''}${s.valign ? ` style:vertical-align="${s.valign}"` : ''}${s.align ? ' style:text-align-source="fix"' : ''}${bd('top', s.border?.t)}${bd('right', s.border?.r)}${bd('bottom', s.border?.b)}${bd('left', s.border?.l)}`;
     const props = (cp ? `<style:table-cell-properties${cp}/>` : '') + (s.align ? `<style:paragraph-properties fo:text-align="${s.align === 'left' ? 'start' : s.align === 'right' ? 'end' : 'center'}"/>` : '')
       + textProps({ b: s.b, i: s.i, u: s.u, s: s.s, color: s.color ?? '#000000', size: s.size ?? 0, font: s.font ?? '' }, { color: '#000000', size: 0, font: '' });
-    return au.get('table-cell', props, 'Default', 'ce', nn);
-  });
+    return [props, nn];
+  };
+  const cellStyle = b.styles.map((s, i) => { if (!i && !Object.keys(s).length) return ''; const [props, nn] = look(s); return au.get('table-cell', props, 'Default', 'ce', nn); });
+  // Colour rules refer to named styles.
+  const condStyle = (s: CellStyle) => { const [props, nn] = look(s), n = `Rule_${named.length + 1}`; named.push(`<style:style style:name="${n}" style:family="table-cell" style:parent-style-name="Default"${nn}>${props}</style:style>`); return n; };
   const sheets = b.sheets.map((s, si) => {
-    const u = used(s), cov = new Set<string>(), span = new Map<string, string>();
+    const u = used(s), out = filteredOut(b, calc, si), limit = (r: number, c: number) => { const i = s.valids?.findIndex((v) => v.at.some((q) => inside(q, r, c))) ?? -1; return i < 0 ? '' : ` table:content-validation-name="val${si}_${i}"`; }, limited = (r: number) => Math.max(-1, ...(s.valids ?? []).flatMap((v) => v.at.filter((q) => r >= q.r1 && r <= q.r2).map((q) => Math.min(q.c2, 1023)))), cov = new Set<string>(), span = new Map<string, string>();
     for (const m of s.merges) { span.set(`${m.r1},${m.c1}`, ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"`); for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r > m.r1 || c > m.c1) cov.add(`${r},${c}`); }
     const maxC = Math.max(u.c, ...Object.keys(s.colW).map(Number), 0);
     let cols = '';
@@ -173,18 +166,19 @@ export async function writeOds(b: SheetData, ext = 'ods'): Promise<Uint8Array> {
     for (let r = 0; r <= u.r; r++) {
       const row = s.rows[r], h = s.rowH[r];
       const covers = s.merges.some((m) => r >= m.r1 && r <= m.r2);
-      if (!row && h == null && !covers) { gap++; continue; }
+      if (!row && h == null && !covers && !out.has(r) && limited(r) < 0) { gap++; continue; }
       fill();
-      let x = '', skip = 0;
-      const flush = () => { if (skip) x += `<table:table-cell${skip > 1 ? ` table:number-columns-repeated="${skip}"` : ''}/>`; skip = 0; };
-      const last = covers ? maxC : Math.max(-1, ...Object.keys(row ?? {}).map(Number));
+      let x = '', skip = 0, held = '';
+      const flush = () => { if (skip) x += `<table:table-cell${held}${skip > 1 ? ` table:number-columns-repeated="${skip}"` : ''}/>`; skip = 0; };
+      const last = Math.max(covers ? maxC : -1, limited(r), ...Object.keys(row ?? {}).map(Number));
       for (let c = 0; c <= last; c++) {
         const cell = row?.[c], k = `${r},${c}`;
         if (cov.has(k)) { flush(); x += '<table:covered-table-cell/>'; continue; }
-        if (!cell && !span.has(k)) { skip++; continue; }
+        const vn = limit(r, c);
+        if (!cell && !span.has(k)) { if (vn !== held) { flush(); held = vn; } skip++; continue; }
         flush();
         const v = cell?.f != null ? calc.get(si, r, c) : cell?.v, st = b.styles[cell?.s ?? 0];
-        let a = `${cellStyle[cell?.s ?? 0] ? ` table:style-name="${cellStyle[cell!.s!]}"` : ''}${span.get(k) ?? ''}${cell?.f != null ? ` table:formula="${esc(toOf(cell.f))}"` : ''}`, body = '';
+        let a = `${vn}${cellStyle[cell?.s ?? 0] ? ` table:style-name="${cellStyle[cell!.s!]}"` : ''}${span.get(k) ?? ''}${cell?.f != null ? ` table:formula="${esc('of:=' + toOf(cell.f))}"` : ''}`, body = '';
         if (v instanceof FErr) { a += ' office:value-type="string" office:string-value="" calcext:value-type="error"'; body = v.code; }
         else if (typeof v === 'number') {
           if (isDateFmt(st?.nf)) {
@@ -195,18 +189,28 @@ export async function writeOds(b: SheetData, ext = 'ods'): Promise<Uint8Array> {
           body = format(v, st?.nf).text;
         } else if (typeof v === 'boolean') { a += ` office:value-type="boolean" office:boolean-value="${v}"`; body = v ? 'TRUE' : 'FALSE'; }
         else if (v != null) { a += ' office:value-type="string"'; body = v; }
-        x += `<table:table-cell${a}>${v != null ? String(body).split('\n').map((l) => `<text:p>${spaces(l)}</text:p>`).join('') : ''}</table:table-cell>`;
+        x += `<table:table-cell${a}>${cell?.n ? `<office:annotation office:display="false">${cell.n.split('\n').map((l) => `<text:p>${spaces(l)}</text:p>`).join('')}</office:annotation>` : ''}${v != null ? String(body).split('\n').map((l) => `<text:p>${spaces(l)}</text:p>`).join('') : ''}</table:table-cell>`;
       }
       flush();
       const rs = au.get('table-row', h ? `<style:table-row-properties style:row-height="${pt(h)}" style:use-optimal-row-height="false"/>` : `<style:table-row-properties style:row-height="${pt(DEF_H)}" style:use-optimal-row-height="true"/>`, '', 'ro');
-      rows += `<table:table-row table:style-name="${rs}"${h === 0 ? ' table:visibility="collapse"' : ''}>${x || '<table:table-cell/>'}</table:table-row>`;
+      rows += `<table:table-row table:style-name="${rs}"${h === 0 ? ' table:visibility="collapse"' : out.has(r) ? ' table:visibility="filter"' : ''}>${x || '<table:table-cell/>'}</table:table-row>`;
+    }
+    // Limits often reach far below the data: write those rows in runs.
+    const cuts = [...new Set((s.valids ?? []).flatMap((v) => v.at.flatMap((q) => [q.r1, q.r2 + 1])).filter((r) => r > u.r + 1))].sort((x, y) => x - y);
+    for (let from = u.r + 1; cuts.length; from = cuts.shift()!) {
+      const n = cuts[0] - from, last = limited(from);
+      if (last < 0) { gap += n; continue; }
+      fill();
+      let x = '';
+      for (let c = 0; c <= last; ) { const vn = limit(from, c); let z = c + 1; while (z <= last && limit(from, z) === vn) z++; x += `<table:table-cell${vn}${z - c > 1 ? ` table:number-columns-repeated="${z - c}"` : ''}/>`; c = z; }
+      rows += `<table:table-row${n > 1 ? ` table:number-rows-repeated="${n}"` : ''}>${x}</table:table-row>`;
     }
     if (!rows) rows = '<table:table-row><table:table-cell/></table:table-row>';
     const shapes = (s.charts ?? []).filter((x) => x.chart).map((x) => `<draw:frame svg:x="${pt(x.x)}" svg:y="${pt(x.y)}" svg:width="${pt(x.w)}" svg:height="${pt(x.h)}">${au.chart(resolveChart(x.chart!, b, calc), x.w, x.h)}</draw:frame>`).join('');
     const ts = au.get('table', `<style:table-properties table:display="${!s.hidden}"/>`, '', 'ta');
-    return `<table:table table:name="${esc(s.name)}" table:style-name="${ts}">${shapes ? `<table:shapes>${shapes}</table:shapes>` : ''}${cols}${rows}</table:table>`;
+    return `<table:table table:name="${esc(s.name)}" table:style-name="${ts}">${shapes ? `<table:shapes>${shapes}</table:shapes>` : ''}${cols}${rows}${odsConds(s, condStyle)}</table:table>`;
   }).join('');
   const names = Object.entries(b.names ?? {}).flatMap(([n, f]) => { const m = /^((?:'[^']+'|\w+)!)?(\$?[A-Z]+\$?\d+)(?::(\$?[A-Z]+\$?\d+))?$/i.exec(f); return m ? [`<table:named-range table:name="${esc(n)}" table:base-cell-address="$${esc((m[1] ?? 'Sheet1!').slice(0, -1))}.$A$1" table:cell-range-address="$${esc((m[1] ?? 'Sheet1!').slice(0, -1))}.${m[2]}${m[3] ? ':.' + m[3] : ''}"/>`] : []; }).join('');
-  const styles = '<office:styles><style:default-style style:family="table-cell"><style:text-properties fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style><style:style style:name="Default" style:family="table-cell"/></office:styles>';
-  return odfZip(ext, `<office:automatic-styles>${[...nfs].map(([f, n]) => numStyle(n, f)).join('')}${au.xml()}</office:automatic-styles><office:body><office:spreadsheet>${sheets}${names ? `<table:named-expressions>${names}</table:named-expressions>` : ''}</office:spreadsheet></office:body>`, styles, au, ext === 'fods');
+  const styles = '<office:styles><style:default-style style:family="table-cell"><style:text-properties fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style><style:style style:name="Default" style:family="table-cell"/>' + named.join('') + '</office:styles>';
+  return odfZip(ext, `<office:automatic-styles>${[...nfs].map(([f, n]) => numStyle(n, f)).join('')}${au.xml()}</office:automatic-styles><office:body><office:spreadsheet>${odsValids(b)}${sheets}${names ? `<table:named-expressions>${names}</table:named-expressions>` : ''}${odsFilters(b)}</office:spreadsheet></office:body>`, styles, au, ext === 'fods', odsSettings(b));
 }

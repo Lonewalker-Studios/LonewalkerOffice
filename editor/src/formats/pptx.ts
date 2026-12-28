@@ -1,4 +1,4 @@
-import { SLIDE_DEFAULTS, uid, type Node, type ShapeKind, type Slide, type Chart, type SlideEl, type SlidesData } from '../types';
+import { SLIDE_DEFAULTS, uid, type Node, type ShapeKind, type Slide, type Chart, type SlideEl, type SlidesData, type Transition } from '../types';
 import { setOfficeType } from './docx';
 import { addChart, chartBook, cloneCharts, chartGraphic, chartRid, dropCharts, readChart } from './ooxmlchart';
 import { CT, Pkg, relPath } from './pkg';
@@ -70,6 +70,14 @@ const PATHS: Record<string, string> = {
 };
 
 interface PhInfo { xfrm: Element | null; bodyPr: (Element | null)[]; lst: (Element | null)[]; spPr: (Element | null)[]; kind: string }
+
+const moves = (sld: Element) => kids(sld).filter((e) => e.localName === 'transition' || (e.localName === 'AlternateContent' && all(e, 'transition').length > 0));
+function moveOf(sld: Element): Transition | undefined {
+  const names = moves(sld).flatMap((e) => (e.localName === 'transition' ? [e] : all(e, 'transition'))).flatMap((e) => kids(e).map((k) => k.localName));
+  return (['fade', 'push', 'wipe', 'cover'] as const).find((n) => names.includes(n));
+}
+const notesBox = (root: Element | null | undefined) => (root ? all(root, 'sp').find((s) => attr(kid(s, 'nvSpPr', 'nvPr', 'ph'), 'type') === 'body') : undefined);
+const notesText = (root: Element | null | undefined) => kids(kid(notesBox(root), 'txBody'), 'p').map((p) => kids(p).map((r) => (r.localName === 'br' ? '\n' : kid(r, 't')?.textContent ?? '')).join('')).join('\n').trim();
 
 export async function readPptx(bytes: Uint8Array): Promise<{ data: SlidesData; lossy: string[] }> {
   const pkg = await Pkg.open(bytes);
@@ -166,6 +174,7 @@ export async function readPptx(bytes: Uint8Array): Promise<{ data: SlidesData; l
           const rp = kid(e, 'rPr'), q = runP(r, rp);
           const hl = kid(rp, 'hlinkClick'), rel = hl && pkg.rels(cx.part).find((x) => x.id === attr(hl, 'id'));
           if (rel?.external) { q.link = safeHref(rel.target) ?? undefined; if (!kid(rp, 'solidFill')) q.color = cx.theme.hlink ?? q.color; }
+          if (attr(e, 'type') === 'slidenum') { content.push({ type: 'slideNum', marks: marksOf(q, D) }); continue; }
           (e.textContent ? kid(e, 't')?.textContent ?? '' : '').split(/[\v\n]/).forEach((t, i) => { if (i) content.push({ type: 'hardBreak' }); if (t) content.push({ type: 'text', text: t, marks: marksOf(q, D) }); });
         }
         let list: ListInfo | undefined;
@@ -293,7 +302,8 @@ export async function readPptx(bytes: Uint8Array): Promise<{ data: SlidesData; l
     const show = (e: Element | null) => !['0', 'false'].includes(attr(e, 'showMasterSp') ?? '1');
     const decor = [...(show(sl) && show(layout) && mp ? walk(kid(master, 'cSld', 'spTree'), master!, mp, ID, true) : []), ...(show(sl) && lp ? walk(kid(layout, 'cSld', 'spTree'), layout!, lp, ID, true) : [])].map(({ raw: _r, ...d }) => d);
     n = 0;
-    slides.push({ id: part, part, bg: bg ?? '#ffffff', ...(decor.length ? { decor } : {}), els: walk(kid(sl, 'cSld', 'spTree'), sl, part, ID, false) });
+    const notes = notesText(X(pkg.rel(part, 'notesSlide'))), transition = moveOf(sl);
+    slides.push({ id: part, part, ...(notes ? { notes } : {}), ...(transition ? { transition } : {}), bg: bg ?? '#ffffff', ...(decor.length ? { decor } : {}), els: walk(kid(sl, 'cSld', 'spTree'), sl, part, ID, false) });
   }
   return { data: { kind: 'slides', w: round(w), h: round(h), slides: slides.length ? slides : [{ id: uid(), bg: '#ffffff', els: [] }] }, lossy: [] };
 }
@@ -357,7 +367,7 @@ export async function writePptx(d: SlidesData, origin?: Uint8Array, ext = 'pptx'
       const ind = list ? `marL="${342900 + lvl * 457200}" indent="${list.first ? -342900 : 0}"${lvl ? ` lvl="${lvl}"` : ''}` : `marL="${Math.round(w.indent * 12700)}" indent="${Math.round(w.first * 12700)}"`;
       const bu = list?.first ? (list.ordered ? `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${({ a: 'alphaLcPeriod', A: 'alphaUcPeriod', i: 'romanLcPeriod', I: 'romanUcPeriod' } as Record<string, string>)[list.type] ?? 'arabicPeriod'}"${list.start > 1 ? ` startAt="${list.start}"` : ''}/>` : '<a:buFont typeface="Arial"/><a:buChar char="•"/>') : '<a:buNone/>';
       const pPr = `<a:pPr ${ind} algn="${{ left: 'l', center: 'ctr', right: 'r', justify: 'just' }[w.align] ?? 'l'}"><a:lnSpc><a:spcPct val="${Math.round(w.line * 100000)}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round(w.before * 100)}"/></a:spcBef><a:spcAft><a:spcPts val="${Math.round(w.after * 100)}"/></a:spcAft>${bu}</a:pPr>`;
-      const runs = (nd.content ?? []).map((c) => (c.type === 'text' ? `<a:r>${rPr('rPr', runOf(c.marks, b), part)}<a:t>${esc(c.text)}</a:t></a:r>` : c.type === 'hardBreak' ? '<a:br/>' : '')).join('');
+      const runs = (nd.content ?? []).map((c) => (c.type === 'text' ? `<a:r>${rPr('rPr', runOf(c.marks, b), part)}<a:t>${esc(c.text)}</a:t></a:r>` : c.type === 'hardBreak' ? '<a:br/>' : c.type === 'slideNum' ? `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">${rPr('rPr', runOf(c.marks, b), part)}<a:t>‹#›</a:t></a:fld>` : '')).join('');
       return `<a:p>${pPr}${runs}${runs ? '' : rPr('endParaRPr', { color: b.color, size: b.size, font: b.font }, part)}</a:p>`;
     });
     return out.join('') || '<a:p/>';
@@ -441,13 +451,48 @@ export async function writePptx(d: SlidesData, origin?: Uint8Array, ext = 'pptx'
   const layout = [...pkg.files.keys()].filter((f) => /slideLayouts\/slideLayout\d+\.xml$/.test(f)).sort((a, b) => +/(\d+)\.xml$/.exec(a)![1] - +/(\d+)\.xml$/.exec(b)![1]);
   const blank = layout.find((l) => pkg.xml(l)?.documentElement.getAttribute('type') === 'blank') ?? layout[layout.length - 1];
   const order: Element[] = [], used = new Set<string>();
+  /** PowerPoint wants a master behind every notes page. */
+  const notesMaster = (): string => {
+    const have = pkg.rel(main, 'notesMaster');
+    if (have) return have;
+    const M = 'ppt/notesMasters/notesMaster1.xml', T = pkg.free('ppt/theme/theme', '.xml'), from = [...pkg.files.keys()].find((f) => /ppt\/theme\/theme\d+\.xml$/.test(f))!;
+    pkg.set(T, pkg.text(from)!); pkg.addType(T, CT + 'theme+xml');
+    pkg.set(M, `${XML_HEAD}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr/><a:t>Notes</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:notesStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`);
+    pkg.addType(M, CT + 'presentationml.notesMaster+xml'); pkg.addRel(M, 'theme', T);
+    const l = pres.createElementNS(P, 'p:notesMasterIdLst'), e = pres.createElementNS(P, 'p:notesMasterId');
+    e.setAttributeNS(R, 'r:id', pkg.addRel(main, 'notesMaster', M)); l.appendChild(e);
+    root.insertBefore(l, kid(root, 'sldMasterIdLst')!.nextSibling);
+    return M;
+  };
+  /** Notes and the way a slide arrives, when they changed. */
+  const extras = (s: Slide, part: string, was?: Slide) => {
+    if ((s.transition ?? '') !== (was?.transition ?? '')) {
+      const dx = pkg.xml(part)!, sld = dx.documentElement;
+      moves(sld).forEach((e) => e.remove());
+      if (s.transition) sld.insertBefore(dx.importNode(parseXml(`<x ${NS}><p:transition spd="med">${{ fade: '<p:fade/>', push: '<p:push dir="l"/>', wipe: '<p:wipe dir="r"/>', cover: '<p:cover dir="l"/>' }[s.transition]}</p:transition></x>`).documentElement.firstElementChild!, true), kids(sld).find((e) => ['timing', 'extLst'].includes(e.localName)) ?? null);
+      pkg.set(part, dx);
+    }
+    const np = pkg.rel(part, 'notesSlide'), root0 = np ? pkg.xml(np) : undefined, box = notesBox(root0?.documentElement);
+    if ((s.notes ?? '').trim() === (np ? notesText(root0?.documentElement) : '')) return;
+    const ps = (s.notes ?? '').trim().split('\n').map((l) => `<a:p>${l ? `<a:r><a:rPr/><a:t>${esc(l)}</a:t></a:r>` : ''}</a:p>`).join('');
+    if (box) {
+      const tb = kid(box, 'txBody')!;
+      kids(tb, 'p').forEach((p) => p.remove());
+      for (const p of kids(parseXml(`<x ${NS}>${ps}</x>`).documentElement)) tb.appendChild(root0!.importNode(p, true));
+      return pkg.set(np!, root0!);
+    }
+    if (np) pkg.removeRel(part, pkg.rels(part).find((r) => r.type === 'notesSlide')!.id);
+    const N = pkg.free('ppt/notesSlides/notesSlide', '.xml'), M = notesMaster();
+    pkg.set(N, `${XML_HEAD}<p:notes ${NS}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${ps}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`);
+    pkg.addType(N, CT + 'presentationml.notesSlide+xml'); pkg.addRel(N, 'notesMaster', M); pkg.addRel(N, 'slide', part); pkg.addRel(part, 'notesSlide', N);
+  };
   for (const s of d.slides) {
     const o = s.part ? before.get(s.part) : undefined;
     let part = s.part && o ? s.part : '', el = part ? oldIds.get(part) : undefined;
     if (o && !used.has(part)) {
       used.add(part);
       order.push(el!);
-      if (JSON.stringify([s.bg, s.els]) === JSON.stringify([o.bg, o.els])) continue; // untouched: keep the slide exactly
+      if (JSON.stringify([s.bg, s.els]) === JSON.stringify([o.bg, o.els])) { extras(s, part, o); continue; } // otherwise untouched: keep the slide exactly
     } else {
       const src = part;
       part = pkg.free('ppt/slides/slide', '.xml');
@@ -485,6 +530,7 @@ export async function writePptx(d: SlidesData, origin?: Uint8Array, ext = 'pptx'
     xml = xml.replace(/(cNvPr id=")(\d+)(")/g, (m, a, id, z) => { if (!seen.has(id)) { seen.add(id); return m; } const q = String(nid++); seen.add(q); return a + q + z; });
     pkg.set(part, XML_HEAD + xml);
     dropCharts(pkg, part);
+    extras(s, part, o);
   }
   for (const [part, e] of oldIds) if (part && !used.has(part)) {
     const rid = e.getAttributeNS(R, 'id')!, notes = pkg.rel(part, 'notesSlide');

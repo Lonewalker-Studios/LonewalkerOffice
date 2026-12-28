@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 /** Toolbar buttons must not steal focus, or the text selection they act on would be lost. */
 export function Btn({ icon: I, label, on, disabled, onClick, text, className }: { icon?: LucideIcon; label: string; on?: boolean; disabled?: boolean; onClick: () => void; text?: boolean; className?: string }) {
@@ -13,7 +14,7 @@ export function Btn({ icon: I, label, on, disabled, onClick, text, className }: 
 export const Sep = () => <span className="sep" />;
 
 /** A button that opens a small panel. Fixed-positioned so the scrolling toolbar can't clip it. */
-export function Pop({ icon: I, label, text, children, swatch, className, disabled }: { icon?: LucideIcon; label: string; text?: string; swatch?: string; className?: string; disabled?: boolean; children: (close: () => void) => ReactNode }) {
+export function Pop({ icon: I, label, text, children, swatch, className, disabled, out }: { /** Draw the panel at the top of the page, for buttons inside scrolling areas. */ out?: boolean; icon?: LucideIcon; label: string; text?: string; swatch?: string; className?: string; disabled?: boolean; children: (close: () => void) => ReactNode }) {
   const [at, setAt] = useState<React.CSSProperties | null>(null);
   const btn = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const toggle = () => {
@@ -37,7 +38,7 @@ export function Pop({ icon: I, label, text, children, swatch, className, disable
         {text != null && <span className="pop-text">{text}</span>}
         {swatch && <i className="swatch-bar" style={{ background: swatch }} />}
       </button>
-      {at && <div ref={panel} className="panel" style={at}>{children(() => setAt(null))}</div>}
+      {at && (out ? createPortal(<div ref={panel} className="panel" style={at}>{children(() => setAt(null))}</div>, document.querySelector('.app') ?? document.body) : <div ref={panel} className="panel" style={at}>{children(() => setAt(null))}</div>)}
     </>
   );
 }
@@ -57,6 +58,24 @@ export function Colors({ value, none, onPick }: { value?: string; none?: string;
 }
 export const FONTS = ['Calibri', 'Arial', 'Aptos', 'Cambria', 'Consolas', 'Courier New', 'Garamond', 'Georgia', 'Helvetica', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'];
 export const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 44, 54, 66, 80];
+
+export const Field = ({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (v: string) => void }) => <label className="field">{label}<input value={value} placeholder={placeholder} autoComplete="off" spellCheck={false} onChange={(e) => onChange(e.target.value)} /></label>;
+export const Pick = ({ label, value, options, onPick }: { label: string; value: string; options: [string, string][]; onPick: (v: string) => void }) => <label className="field">{label}<select value={value} onChange={(e) => onPick(e.target.value)}>{options.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>;
+interface Own { title: string; body: (done: (v: any) => void) => ReactNode; done: (v: any) => void }
+let open: ((d: Own) => void) | null = null;
+/** A dialog with contents of its own. Resolves to null if dismissed. */
+export const dialog = <T,>(title: string, body: (done: (v: T | null) => void) => ReactNode) => new Promise<T | null>((done) => open?.({ title, body, done }));
+export function Dialogs() {
+  const [d, set] = useState<(Own & { key: number }) | null>(null);
+  open = (x) => set((old) => ({ ...x, key: (old?.key ?? 0) + 1 }));
+  if (!d) return null;
+  const end = (v: any) => { set(null); d.done(v); };
+  return (
+    <div className="veil" onPointerDown={(e) => e.target === e.currentTarget && end(null)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') end(null); }}>
+      <div key={d.key} className="dialog wide-dialog" role="dialog" aria-modal="true" aria-label={d.title}><h2>{d.title}</h2>{d.body(end)}</div>
+    </div>
+  );
+}
 
 export interface Ask { title: string; body?: ReactNode; buttons: { label: string; value: string; primary?: boolean; danger?: boolean }[]; input?: { value: string; placeholder?: string; label?: string; secret?: boolean } }
 let show: ((a: Ask & { done: (v: string | null, text: string) => void }) => void) | null = null;

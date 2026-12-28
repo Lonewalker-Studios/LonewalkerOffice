@@ -53,6 +53,16 @@ The home screen shows the version from each platform's own file:
 | iOS | `MARKETING_VERSION` in the Xcode project |
 | PC | `version` in `desktop/package.json` |
 
+## What each editor can do
+
+| | Besides the usual formatting |
+| --- | --- |
+| Documents | headers, footers and page numbers, footnotes, a table of contents that updates itself, outline and word count, find and replace, copy look, special characters, charts |
+| Spreadsheets | filters, sorting, colour rules, dropdowns and limits, summary tables, named cells, notes, frozen rows and columns, custom number formats, find and replace, charts |
+| Presentations | speaker notes, presenter view with timer and a separate window for the audience, transitions, slide numbers, selecting and lining up several items, find and replace, charts |
+
+Not covered: macros, mail merge, tracked changes, animations inside a slide, pivot tables (a summary table follows the numbers, but not new groups or rows added below) and databases.
+
 ## Files
 
 | | Open and save | Open, then save as the newer format |
@@ -61,12 +71,12 @@ The home screen shows the version from each platform's own file:
 | Spreadsheets | xlsx xlsm xltx xltm ods ots fods csv tsv | xls xlsb xlt dif slk dbf |
 | Presentations | pptx pptm ppsx ppsm potx potm odp otp fodp odg otg fodg | ppt pps pot |
 
-- Saving over a Word, Excel or PowerPoint file changes only what was edited. Parts the app doesn't show, such as headers, comments and macros, stay in the file.
+- Saving over a Word, Excel or PowerPoint file changes only what was edited. Parts the app doesn't show, such as comments in documents, animations and macros, stay in the file.
 - Other formats are written from scratch. If something would be lost, the app says what and offers to save a copy.
 - Password-protected files ask for their password and stay protected when saved. Formats that can't hold a password (rtf, md, html, txt, csv, flat ODF, pdf) are exported without it, and the app says so. The very old Word "XOR" protection isn't supported.
 - Charts (column, bar, line, area, pie, doughnut, scatter) can be added and edited in all three editors. In spreadsheets they follow their cells. Kinds the app can't draw stay in Office files untouched. In rtf and md files charts become pictures.
 - PDF export is in the ⋮ menu on PC and phones.
-- PDFs open in a reader with zoom, search and links. "Edit as document" makes a new `.lop` project from one: text, headings, lists, tables, links and pictures. The layout is worked out from positions, so complex pages need tidying up, and text colours, drawn graphics and form fields are left out. Scanned pages come in as pictures.
+- PDFs open in a reader with zoom, search and links. **Save a copy** stores the same file on the device. **Edit as document** turns it into text, headings, lists, tables, links, pictures, header and footer. **Save PDF** then writes the edited version as a new PDF; *Save as* in the ⋮ menu offers `.lop`, `.docx` and the rest. The layout is worked out from positions, so complex pages need tidying up, and text colours, drawn graphics and form fields are left out. Scanned pages come in as pictures.
 
 ## Fonts
 

@@ -3,7 +3,7 @@
  * lists and tables are worked out from positions. Distances are in points from the top left of the page.
  */
 import { marksOf, baseFor, type Run } from '../formats/rich';
-import { DOC_DEFAULTS, docOf, type DocData, type Node } from '../types';
+import { DOC_DEFAULTS, docOf, type DocData, type Node, type Strip } from '../types';
 import { rectOn, type Lib, type Pdf } from './lib';
 
 interface Piece extends Run { t: string }
@@ -134,13 +134,26 @@ async function readPage(lib: Lib, page: any): Promise<Page> {
   return { w: view.width, h: view.height, segs: [...segs, ...turned], rules };
 }
 
-/** Page numbers and running titles: the same words in the same place on most pages. */
-function dropRunning(pages: Page[]) {
-  if (pages.length < 3) return;
+/** Page numbers and running titles, the same words in the same place on most pages, become the header and footer. */
+function takeRunning(pages: Page[]): { header?: Strip; footer?: Strip } {
+  if (pages.length < 3) return {};
   const seen = new Map<string, Set<number>>();
   const key = (s: Seg, p: Page) => (s.img || (s.y > p.h * 0.1 && s.y < p.h * 0.9) || s.y > p.h ? '' : `${Math.round(s.y / 4)}|${textOf(s.runs).trim().replace(/\d+/g, '#')}`);
   pages.forEach((p, i) => p.segs.forEach((s) => { const k = key(s, p); if (k) seen.set(k, (seen.get(k) ?? new Set()).add(i)); }));
-  for (const p of pages) p.segs = p.segs.filter((s) => (seen.get(key(s, p))?.size ?? 0) < Math.max(3, pages.length / 2));
+  const often = (s: Seg, p: Page) => (seen.get(key(s, p))?.size ?? 0) >= Math.max(3, pages.length / 2), found = new Map<string, { s: Seg; p: Page; texts: string[] }>();
+  for (const p of pages) for (const s of p.segs) if (often(s, p)) { const k = key(s, p), f = found.get(k); f ? f.texts.push(textOf(s.runs).trim()) : found.set(k, { s, p, texts: [textOf(s.runs).trim()] }); }
+  const strips: Strip[] = [['', '', ''], ['', '', '']];
+  for (const { s, p, texts } of [...found.values()].sort((a, b) => a.s.y - b.s.y || a.s.x - b.s.x)) {
+    // A number that differs from page to page is the page number; one that never does and fits is how many there are.
+    const all = texts.map((t) => t.match(/\d+/g) ?? []), turns = all[0].map((n, i) => all.some((a) => a[i] !== n));
+    let i = 0;
+    const words = texts[0].replace(/\d+/g, (n) => { const k = i++; return turns[k] ? '{page}' : turns.includes(true) && +n === pages.length ? '{pages}' : n; });
+    const mid = (s.x + s.r) / 2, slot = Math.abs(mid - p.w / 2) < p.w * 0.06 ? 1 : mid < p.w / 2 ? 0 : 2, strip = strips[s.y < p.h / 2 ? 0 : 1];
+    strip[slot] += (strip[slot] ? ' ' : '') + words;
+  }
+  for (const p of pages) p.segs = p.segs.filter((s) => !often(s, p));
+  const [header, footer] = strips;
+  return { ...(header.some(Boolean) ? { header } : {}), ...(footer.some(Boolean) ? { footer } : {}) };
 }
 
 /** Split into areas read one after the other: whole width, then left column, then right column. */
@@ -317,7 +330,7 @@ function listNode(items: { p: Para; x: number }[], d: DocData): Node[] {
 export async function pdfToDoc({ lib, doc }: Pdf, onPage?: (n: number) => void): Promise<{ data: DocData; words: boolean }> {
   const pages: Page[] = [];
   for (let n = 1; n <= doc.numPages; n++) { onPage?.(n); pages.push(await readPage(lib, await doc.getPage(n))); }
-  dropRunning(pages);
+  const running = takeRunning(pages);
   const text = pages.flatMap((p) => p.segs.filter((s) => !s.img && s.y < 1e6)), count = new Map<string, number>(), sizes = new Map<number, number>();
   for (const s of text) for (const r of s.runs) { count.set(r.font!, (count.get(r.font!) ?? 0) + r.t.length); sizes.set(s.size, (sizes.get(s.size) ?? 0) + r.t.length); }
   const most = <T,>(m: Map<T, number>, or: T) => [...m].sort((a, b) => b[1] - a[1])[0]?.[0] ?? or;
@@ -325,7 +338,7 @@ export async function pdfToDoc({ lib, doc }: Pdf, onPage?: (n: number) => void):
   const full = pages.filter((p) => p.segs.some((s) => !s.img && s.y < 1e6)), edge = (f: (s: Seg) => number, max: boolean) => full.map((p) => p.segs.filter((s) => !s.img && s.y < 1e6).reduce((a, s) => (max ? Math.max(a, f(s)) : Math.min(a, f(s))), max ? -Infinity : Infinity));
   const lefts = edge((s) => s.x, false), rights = edge((s) => s.r, true);
   const d: DocData = {
-    kind: 'doc', body: docOf(), defaults: { ...DOC_DEFAULTS, font: most(count, DOC_DEFAULTS.font), size },
+    kind: 'doc', ...running, body: docOf(), defaults: { ...DOC_DEFAULTS, font: most(count, DOC_DEFAULTS.font), size },
     page: { width: w, height: h, left: margin(lefts, 36), right: margin(rights.map((r) => w - r), 36), top: margin(edge((s) => s.y - s.size, false), 36), bottom: margin([], 36) },
   };
   d.page.bottom = Math.min(72, d.page.top);

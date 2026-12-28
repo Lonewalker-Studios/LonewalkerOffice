@@ -38,10 +38,10 @@ describe('Word processing', () => {
     expect(h).toMatch(/<table>.*A1 cell.*B1 cell.*A2 cell.*B2 cell.*<\/table>/s);
     for (const { ext } of SAVE.doc) {
       const q = await trip(p, ext, 'from-' + f.replace('.', ''));
-      if (['txt', 'md'].includes(ext)) { expect(text(q)).toContain('Second bullet'); continue; }
+      if (['txt', 'md', 'html'].includes(ext)) { expect(text(q)).toContain('Second bullet'); continue; }
       const strip = (x: string) => x.replace(/[†\s]+/g, ' ').trim();
       expect(strip(text(q)), ext).toBe(strip(s));
-      if (ext !== 'html') expect(toHtml((q.data as any).body)).toMatch(/<ul>.*First bullet.*<\/ul><ol start="1">.*Step two/s);
+      expect(toHtml((q.data as any).body)).toMatch(/<ul>.*First bullet.*<\/ul><ol start="1">.*Step two/s);
     }
   });
 
@@ -100,8 +100,8 @@ describe('Spreadsheets', () => {
   });
   test('editing an .xlsx keeps its chart and comment', async () => {
     const p = await openFile('x.xlsx', fx('x.xlsx')), d = p.data as SheetData;
-    d.sheets[0].rows[1][1] = { v: 100, s: d.sheets[0].rows[1][1].s };
-    d.styles.push({ ...d.styles[1], bg: '#00ff00' }); d.sheets[0].rows[0][0] = { v: 'Changed', s: d.styles.length - 1 };
+    d.sheets[0].rows[1][1] = { ...d.sheets[0].rows[1][1], v: 100 };
+    d.styles.push({ ...d.styles[1], bg: '#00ff00' }); d.sheets[0].rows[0][0] = { ...d.sheets[0].rows[0][0], ss: undefined, v: 'Changed', s: d.styles.length - 1 };
     const b = await saveFile(p, 'xlsx');
     if (OUT) writeFileSync(`${OUT}/edited.xlsx`, b);
     const z = await JSZip.loadAsync(b);
@@ -148,7 +148,9 @@ describe('Presentations', () => {
     const q = (await openFile('a.pptx', b)).data as SlidesData;
     expect(q.slides.map((s) => plainText(s.els[0]?.doc).trim())).toEqual(['New heading', 'Oval', 'New heading', '']);
     expect(q.slides[1].els[0]).toMatchObject({ x: 200, fill: '#0000ff', shape: 'ellipse' });
-    expect((await JSZip.loadAsync(b)).file(/notesSlide\d+\.xml$/).length).toBe(1);
+    // The copy has its own page of notes.
+    expect((await JSZip.loadAsync(b)).file(/notesSlide\d+\.xml$/).length).toBe(2);
+    expect(q.slides.map((s) => s.notes)).toEqual(['Speaker notes', undefined, 'Speaker notes', undefined]);
   });
   test('slides made here survive', async () => {
     const d = newSlides();

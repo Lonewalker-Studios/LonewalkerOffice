@@ -14,7 +14,9 @@ export type Kind = 'doc' | 'sheet' | 'slides';
 export interface PageSetup { width: number; height: number; top: number; right: number; bottom: number; left: number }
 export interface TextDefaults { font: string; size: number; after: number; line: number; color: string }
 
-export interface DocData { kind: 'doc'; body: Node; page: PageSetup; defaults: TextDefaults }
+/** Left, middle and right. {page} and {pages} stand for the page number and the number of pages. */
+export type Strip = [string, string, string];
+export interface DocData { kind: 'doc'; body: Node; page: PageSetup; defaults: TextDefaults; header?: Strip; footer?: Strip; /** The original has more in its header or footer than text. */ richHf?: boolean }
 
 export interface Border { w: string; c: string }
 export interface CellStyle {
@@ -68,7 +70,15 @@ export interface Cell {
   ss?: number;
   /** Array-formula range. */
   arr?: string;
+  /** A note attached to the cell. */
+  n?: string;
 }
+/** Colour rules. `a` and `b` are formulas, seen from the top left cell of the rule, except for text and counts. */
+export interface Cond { at: Merge[]; kind: 'cell' | 'formula' | 'text' | 'dup' | 'top' | 'bottom' | 'scale' | 'bar'; op?: string; a?: string; b?: string; style?: CellStyle; colors?: string[]; /** Rules after this one don't apply where it does. */ stop?: boolean }
+/** What may be typed into cells. For a list, `a` is a quoted, comma-separated text or a range. */
+export interface Valid { at: Merge[]; kind: 'list' | 'whole' | 'decimal' | 'date' | 'length'; op: string; a: string; b?: string; message?: string }
+/** The first row holds the headings. `cols` lists the values still shown, by column. */
+export interface SheetFilter extends Merge { cols: Record<number, string[]> }
 export type Row = Record<number, Cell>;
 export interface Merge { r1: number; c1: number; r2: number; c2: number }
 export interface Sheet {
@@ -77,6 +87,13 @@ export interface Sheet {
   colW: Record<number, number>; rowH: Record<number, number>;
   merges: Merge[];
   charts?: SheetChart[];
+  /** How many rows and columns stay put while scrolling. */
+  freeze?: { r: number; c: number };
+  filter?: SheetFilter;
+  conds?: Cond[];
+  valids?: Valid[];
+  /** The four above as they were in the original file, so untouched ones are left alone. */
+  was?: { freeze: string; filter: string; conds: string; valids: string; notes: string };
   hidden?: boolean;
   /** Part path in the original package. */
   part?: string;
@@ -103,7 +120,8 @@ export interface SlideEl {
   /** Original XML and the slide part it belongs to. */
   raw?: string; part?: string;
 }
-export interface Slide { id: string; bg: string; decor?: SlideEl[]; els: SlideEl[]; part?: string }
+export type Transition = 'fade' | 'push' | 'wipe' | 'cover';
+export interface Slide { id: string; bg: string; decor?: SlideEl[]; els: SlideEl[]; part?: string; /** What the speaker wants to say. */ notes?: string; transition?: Transition }
 export interface SlidesData { kind: 'slides'; w: number; h: number; slides: Slide[] }
 
 export type Data = DocData | SheetData | SlidesData;

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
+const { screen, app, BrowserWindow, dialog, ipcMain, Menu, net, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
@@ -69,7 +69,18 @@ function createWindow() {
   });
   win.once('ready-to-show', () => win.show());
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The only other window is the one the audience sees while presenting. It goes on the second screen if there is one.
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName !== 'lonewalker-show' || (url && url !== 'about:blank')) return { action: 'deny' };
+    const here = screen.getDisplayMatching(win.getBounds()), other = screen.getAllDisplays().find((d) => d.id !== here.id);
+    return { action: 'allow', overrideBrowserWindowOptions: { title: 'Slides', autoHideMenuBar: true, backgroundColor: '#000000', icon: path.join(__dirname, 'icon.png'), ...(other ? { ...other.bounds, fullscreen: true } : { width: 960, height: 580 }), webPreferences: { preload: undefined, contextIsolation: true, nodeIntegration: false, sandbox: true } } };
+  });
+  win.webContents.on('did-create-window', (w) => {
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    const main = win, end = () => { if (!w.isDestroyed()) w.close(); };
+    main.once('closed', end); w.once('closed', () => { if (!main.isDestroyed()) main.removeListener('closed', end); });
+  });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_w, p, cb) => cb(p === 'fullscreen' || p === 'clipboard-sanitized-write'));
   win.webContents.on('context-menu', (_e, m) => {

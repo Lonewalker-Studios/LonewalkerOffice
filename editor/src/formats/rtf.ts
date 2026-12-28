@@ -1,3 +1,5 @@
+import { blankStrip, headings, pieces } from './docparts';
+import type { Strip } from '../types';
 import { A4, type DocData, type Node, type TextDefaults } from '../types';
 import { baseFor, flattenLists, joinText, marksOf, nestLists, paraAttrs, paraOf, runOf, safeHref, type ListInfo, type Para, type Run } from './rich';
 import { bytesToB64, parseDataUrl, round } from './xml';
@@ -210,6 +212,7 @@ export function writeRtf(d: DocData): Uint8Array {
     return (n.content ?? []).map((c) => {
       if (c.type === 'hardBreak') return '\\line ';
       if (c.type === 'pageBreak') return '\\page ';
+      if (c.type === 'footnote') return `{\\super\\chftn{\\footnote\\pard\\plain\\fs20{\\super\\chftn} ${tx(c.attrs?.text ?? '').replace(/\n/g, '\\line ')}}}`;
       if (c.type === 'rawInline') return tx(c.attrs?.label ?? '');
       if (c.type === 'image') {
         const im = parseDataUrl(c.attrs?.src ?? '');
@@ -240,6 +243,7 @@ export function writeRtf(d: DocData): Uint8Array {
       }
       if (node.type === 'horizontalRule') return ['\\pard\\brdrb\\brdrs\\brdrw10\\par\n'];
       if (node.type === 'image') return [para({ type: 'paragraph', content: [node] }, '', undefined, tbl)];
+      if (node.type === 'toc') return headings(d.body).map((h) => para({ type: 'paragraph', attrs: { after: 4, indent: (h.level - 1) * 14 }, content: [{ type: 'text', text: h.text }] }, '', undefined, tbl));
       if (node.type === 'rawBlock') return node.attrs?.label ? [para({ type: 'paragraph', content: [{ type: 'text', text: node.attrs.label }] }, '', undefined, tbl)] : [];
       if (node.type === 'codeBlock') return (node.content?.map((c) => c.text).join('') ?? '').split('\n').map((l) => para({ type: 'paragraph', attrs: { after: 0 }, content: [{ type: 'text', text: l, marks: [{ type: 'code' }] }] }, '', undefined, tbl));
       let pre = '';
@@ -254,7 +258,8 @@ export function writeRtf(d: DocData): Uint8Array {
   const nfc = (k: (typeof kinds)[0]) => (k.ordered ? { a: 4, A: 3, i: 2, I: 1 }[k.type] ?? 0 : 23);
   const lt = kinds.map((k) => `{\\list\\listtemplateid${k.id}${Array.from({ length: 9 }, (_, i) => `{\\listlevel\\levelnfc${nfc(k)}\\leveljc0\\levelfollow0\\levelstartat${k.start}{\\leveltext${k.ordered ? `\\'02\\'0${i}.` : "\\'01\\u8226 ?"};}{\\levelnumbers${k.ordered ? "\\'01" : ''};}\\fi-360\\li${720 * (i + 1)}}`).join('')}\\listid${1000 + k.id}}`).join('');
   const lo = kinds.map((k) => `{\\listoverride\\listid${1000 + k.id}\\listoverridecount0\\ls${k.id}}`).join('');
-  const P = d.page, t = (x: number) => Math.round(x * 20);
-  const out = `{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl${fonts.map((f, i) => `{\\f${i}\\fnil\\fcharset0 ${tx(f)};}`).join('')}}{\\colortbl;${colors.map((c) => `\\red${parseInt(c.slice(1, 3), 16)}\\green${parseInt(c.slice(3, 5), 16)}\\blue${parseInt(c.slice(5, 7), 16)};`).join('')}}${kinds.length ? `{\\*\\listtable${lt}}{\\*\\listoverridetable${lo}}` : ''}\\paperw${t(P.width)}\\paperh${t(P.height)}\\margl${t(P.left)}\\margr${t(P.right)}\\margt${t(P.top)}\\margb${t(P.bottom)}\n${body}}`;
+  const P = d.page, t = (x: number) => Math.round(x * 20), wide = P.width - P.left - P.right;
+  const strip = (k: string, s?: Strip) => (blankStrip(s) ? '' : `{\\${k}\\pard\\tqc\\tx${t(wide / 2)}\\tqr\\tx${t(wide)}\\plain\\fs20 ${s!.map((x) => pieces(x).map((p) => (p === '{page}' ? '{\\field{\\*\\fldinst PAGE}{\\fldrslt 1}}' : p === '{pages}' ? '{\\field{\\*\\fldinst NUMPAGES}{\\fldrslt 1}}' : tx(p))).join('')).join('\\tab ')}\\par}\n`);
+  const out = `{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl${fonts.map((f, i) => `{\\f${i}\\fnil\\fcharset0 ${tx(f)};}`).join('')}}{\\colortbl;${colors.map((c) => `\\red${parseInt(c.slice(1, 3), 16)}\\green${parseInt(c.slice(3, 5), 16)}\\blue${parseInt(c.slice(5, 7), 16)};`).join('')}}${kinds.length ? `{\\*\\listtable${lt}}{\\*\\listoverridetable${lo}}` : ''}\\paperw${t(P.width)}\\paperh${t(P.height)}\\margl${t(P.left)}\\margr${t(P.right)}\\margt${t(P.top)}\\margb${t(P.bottom)}\n${strip('header', d.header)}${strip('footer', d.footer)}${body}}`;
   return new TextEncoder().encode(out);
 }

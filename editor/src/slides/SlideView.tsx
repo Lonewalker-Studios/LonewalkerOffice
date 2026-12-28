@@ -40,10 +40,10 @@ export function Body({ e, text = true }: { e: SlideEl; text?: boolean }) {
   );
 }
 /** A slide drawn at full size and scaled down with CSS. */
-export const SlideView = memo(function SlideView({ slide, w, h, scale }: { slide: Slide; w: number; h: number; scale: number }) {
+export const SlideView = memo(function SlideView({ slide, w, h, scale, n = 1 }: { slide: Slide; n?: number; w: number; h: number; scale: number }) {
   return (
     <div className="slide-frame" style={{ width: w * scale, height: h * scale }}>
-      <div className="slide" style={{ width: w, height: h, background: slide.bg, transform: `scale(${scale})` }}>
+      <div className="slide" style={{ width: w, height: h, background: slide.bg, counterReset: `slide ${n}`, transform: `scale(${scale})` }}>
         {[...(slide.decor ?? []), ...slide.els].map((e) => <div key={e.id} className="el" style={place(e)}><Body e={e} /></div>)}
       </div>
     </div>

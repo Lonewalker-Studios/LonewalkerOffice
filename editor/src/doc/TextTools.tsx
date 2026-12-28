@@ -1,11 +1,13 @@
 import type { Editor } from '@tiptap/react';
 import { useEditorState } from '@tiptap/react';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, Image as ImageIcon, Indent, Italic, Link2, List, ListOrdered, Minus, Outdent, Plus, RemoveFormatting, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table2, Trash2, Underline } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, Image as ImageIcon, Indent, Italic, Link2, List, ListOrdered, Minus, ListTree, Omega, Outdent, Paintbrush, PanelTop, Plus, Quote, SquarePlus, RemoveFormatting, SeparatorHorizontal, Strikethrough, Subscript, Superscript, Table2, Trash2, Underline } from 'lucide-react';
 import { ChartPop, EditChartBtn, editChart } from '../chart/ChartDialog';
 import { sampleChart } from '../chart/model';
 import { cleanFont, hex, safeHref, toPt } from '../formats/rich';
 import { HEADINGS } from '../types';
 import { FontPop } from '../app/FontsDialog';
+import { editNote, Symbols } from './insert';
 import { ask, Btn, Colors, Item, Pop, Sep, SIZES } from '../app/ui';
 
 /** Pick a picture and shrink oversized photos so files stay small. */
@@ -50,7 +52,7 @@ export async function editLink(ed: Editor) {
 }
 
 /** The formatting bar shared by documents and slide text. */
-export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font: string; size: number; color: string }; doc?: { maxWidth: number } }) {
+export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font: string; size: number; color: string }; doc?: { maxWidth: number; headFoot: () => void } }) {
   const s = useEditorState({
     editor: ed,
     selector: ({ editor: e }) => {
@@ -64,6 +66,30 @@ export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font:
     },
   });
   const run = () => ed.chain().focus();
+  // Copied look: the next text selected gets it.
+  const [brush, setBrush] = useState<{ marks: { type: string; attrs: any }[]; para: Record<string, any> } | null>(null);
+  useEffect(() => {
+    if (!brush) return;
+    let done = false;
+    const dom = ed.view.dom, use = () => setTimeout(() => {
+      // A double-click lifts the pointer twice; paint once.
+      if (done || ed.state.selection.empty) return;
+      done = true;
+      let c = ed.chain().focus().unsetAllMarks();
+      for (const m of brush.marks) c = c.setMark(m.type, m.attrs);
+      c.updateAttributes('paragraph', brush.para).updateAttributes('heading', brush.para).run();
+      setBrush(null);
+    });
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setBrush(null);
+    dom.style.cursor = 'copy'; dom.addEventListener('pointerup', use); addEventListener('keydown', esc);
+    return () => { dom.style.cursor = ''; dom.removeEventListener('pointerup', use); removeEventListener('keydown', esc); };
+  }, [brush, ed]);
+  const copyLook = () => {
+    if (brush) return setBrush(null);
+    const { $from, $to, empty } = ed.state.selection, a = $from.parent.attrs;
+    setBrush({ marks: (empty ? $from.marks() : $from.marksAcross($to) ?? $from.marks()).filter((m) => m.type.name !== 'link').map((m) => ({ type: m.type.name, attrs: m.attrs })), para: { textAlign: a.textAlign, line: a.line, before: a.before, after: a.after } });
+  };
+  const space = (k: 'before' | 'after', v: number | null) => run().updateAttributes('paragraph', { [k]: v }).updateAttributes('heading', { [k]: v }).run();
   const size = (n: number) => run().setFontSize(`${Math.max(1, Math.min(400, Math.round(n * 10) / 10))}pt`).run();
   const step = (d: 1 | -1) => size((d > 0 ? SIZES.find((x) => x > s.size) : [...SIZES].reverse().find((x) => x < s.size)) ?? s.size + d);
   const indent = (d: 1 | -1) => {
@@ -84,6 +110,7 @@ export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font:
       <Pop label="Text size" text={String(Math.round(s.size * 10) / 10)} className="size">{(close) => SIZES.map((n) => <Item key={n} on={n === s.size} onClick={() => { size(n); close(); }}>{n}</Item>)}</Pop>
       <Btn icon={Plus} label="Larger text" onClick={() => step(1)} />
       <Sep />
+      <Btn icon={Paintbrush} label="Copy look" on={!!brush} onClick={copyLook} />
       <Btn icon={Bold} label="Bold" on={s.bold} onClick={() => run().toggleBold().run()} />
       <Btn icon={Italic} label="Italic" on={s.italic} onClick={() => run().toggleItalic().run()} />
       <Btn icon={Underline} label="Underline" on={s.underline} onClick={() => run().toggleUnderline().run()} />
@@ -95,7 +122,9 @@ export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font:
           <>
             <div className="row">{([['left', AlignLeft], ['center', AlignCenter], ['right', AlignRight], ['justify', AlignJustify]] as const).map(([a, I]) => <Btn key={a} icon={I} label={`Align ${a}`} on={s.align === a} onClick={() => { run().setTextAlign(a).run(); close(); }} />)}</div>
             <h3>Line spacing</h3>
-            {[1, 1.15, 1.5, 2].map((n) => <Item key={n} on={s.line === n} onClick={() => { run().updateAttributes('paragraph', { line: n }).updateAttributes('heading', { line: n }).run(); close(); }}>{n}</Item>)}
+            {[1, 1.15, 1.5, 2, 3].map((n) => <Item key={n} on={s.line === n} onClick={() => { run().updateAttributes('paragraph', { line: n }).updateAttributes('heading', { line: n }).run(); close(); }}>{n}</Item>)}
+            {doc && <><h3>Space between paragraphs</h3>
+              {([['None', 0, 0], ['Small', 0, 6], ['Normal', 0, null], ['Large', 12, 12]] as const).map(([n, b, a]) => <Item key={n} onClick={() => { space('before', b || null); space('after', a); close(); }}>{n}</Item>)}</>}
           </>
         )}
       </Pop>
@@ -129,14 +158,26 @@ export default function TextTools({ ed, base, doc }: { ed: Editor; base: { font:
           ) : <TablePick onPick={(r, c) => { run().insertTable({ rows: r, cols: c, withHeaderRow: false }).run(); close(); }} />; }}
         </Pop>
       )}
+      {doc && (
+        <Pop icon={SquarePlus} label="Insert" text="Insert">
+          {(close) => { const go = (f: () => void) => () => { close(); f(); }; return (
+            <>
+              <Item icon={PanelTop} onClick={go(doc.headFoot)}>Header, footer, page numbers…</Item>
+              <Item icon={Quote} onClick={go(() => void editNote(ed))}>Footnote…</Item>
+              <Item icon={ListTree} onClick={go(() => run().insertContent([{ type: 'toc', attrs: { title: 'Contents' } }, { type: 'paragraph' }]).run())}>Table of contents</Item>
+              <Item icon={SeparatorHorizontal} onClick={go(() => run().insertContent([{ type: 'pageBreak' }]).run())}>Page break <small>Ctrl+Enter</small></Item>
+              <Item icon={Minus} onClick={go(() => run().setHorizontalRule().run())}>Horizontal line</Item>
+            </>
+          ); }}
+        </Pop>
+      )}
+      <Pop icon={Omega} label="Special characters">{() => <Symbols onPick={(c) => run().insertContent(c).run()} />}</Pop>
       <Pop label="More formatting" text="More">
         {(close) => { const go = (f: () => void) => () => { f(); close(); }; return (
           <>
             <Item icon={Strikethrough} on={s.strike} onClick={go(() => run().toggleStrike().run())}>Strikethrough</Item>
             <Item icon={Superscript} on={s.sup} onClick={go(() => run().unsetSubscript().toggleSuperscript().run())}>Superscript</Item>
             <Item icon={Subscript} on={s.sub} onClick={go(() => run().unsetSuperscript().toggleSubscript().run())}>Subscript</Item>
-            {doc && <Item icon={SeparatorHorizontal} onClick={go(() => run().insertContent([{ type: 'pageBreak' }]).run())}>Page break</Item>}
-            {doc && <Item icon={Minus} onClick={go(() => run().setHorizontalRule().run())}>Horizontal line</Item>}
             <Item icon={RemoveFormatting} onClick={go(() => run().unsetAllMarks().run())}>Clear formatting</Item>
           </>
         ); }}

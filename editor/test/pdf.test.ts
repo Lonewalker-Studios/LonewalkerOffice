@@ -81,3 +81,12 @@ test('a protected PDF asks for its password', async () => {
 });
 test('damaged files say so', async () => { await expect(openPdf('a.pdf', new TextEncoder().encode('%PDF-1.4 nothing here'))).rejects.toThrow(/damaged/); });
 test('font names', () => { expect(['ABCDEF+TimesNewRomanPS-BoldMT', 'ArialMT', 'BCDEEE+Calibri-Light', 'SegoeUI', 'g_d0_f1'].map((n) => fontName(n))).toEqual(['Times New Roman', 'Arial', 'Calibri', 'Segoe UI', 'Arial']); });
+test('a repeated header and page numbers stay a header and footer', async () => {
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>', ...[6, 7, 8].map((n) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents ${n} 0 R/Resources<</Font<</F 9 0 R>>>>>>`), ...[1, 2, 3].map((n) => { const x = `BT /F 10 Tf 72 806 Td (Acme 2026) Tj ET BT /F 12 Tf 72 700 Td (Body of part ${n}.) Tj ET BT /F 10 Tf 270 30 Td (Page ${n} of 3) Tj ET`; return `<</Length ${x.length}>>stream\n${x}\nendstream`; }), '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  let out = '%PDF-1.4\n'; const at = objs.map((o, i) => { const p = out.length; out += `${i + 1} 0 obj${o}endobj\n`; return p; }), x = out.length;
+  out += `xref\n0 10\n0000000000 65535 f \n${at.map((p) => `${String(p).padStart(10, '0')} 00000 n \n`).join('')}trailer<</Size 10/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`;
+  const pdf = await openPdf('a.pdf', new TextEncoder().encode(out)), { data } = await pdfToDoc(pdf);
+  pdf.close();
+  expect([data.header, data.footer]).toEqual([['Acme 2026', '', ''], ['', 'Page {page} of {pages}', '']]);
+  expect(text(data.body)).not.toMatch(/Acme|Page/); expect(text(data.body)).toContain('Body of part 3.');
+});

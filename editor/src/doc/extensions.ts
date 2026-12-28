@@ -1,4 +1,4 @@
-import { Extension, Node as TNode } from '@tiptap/core';
+import { Extension, Node as TNode, type Editor } from '@tiptap/core';
 import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
 import Subscript from '@tiptap/extension-subscript';
@@ -10,6 +10,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { editChart } from '../chart/ChartDialog';
 import { cleanChart } from '../chart/model';
 import { chartSvg } from '../chart/svg';
+import { headings, tocHtml } from '../formats/docparts';
 import { fontStack, safeHref } from '../formats/rich';
 
 /** Attributes carried for the file formats but never shown. */
@@ -65,6 +66,38 @@ const PageBreak = TNode.create({
   parseHTML: () => [{ tag: 'span.page-break' }],
   renderHTML: () => ['span', { class: 'page-break' }],
 });
+const Footnote = TNode.create({
+  name: 'footnote', inline: true, group: 'inline', atom: true, selectable: true,
+  addAttributes: () => ({ text: { default: '', parseHTML: (e: HTMLElement) => e.dataset.text ?? '', renderHTML: (a: any) => ({ 'data-text': a.text, title: a.text }) }, was: { default: null, rendered: false }, xml: { default: null, rendered: false } }),
+  parseHTML: () => [{ tag: 'sup.fn' }],
+  renderHTML: ({ HTMLAttributes }) => ['sup', { ...HTMLAttributes, class: 'fn' }],
+});
+/** The number of the slide it is on; `SlideView` sets the counter. */
+const SlideNum = TNode.create({ name: 'slideNum', inline: true, group: 'inline', atom: true, parseHTML: () => [{ tag: 'span.slide-num' }], renderHTML: () => ['span', { class: 'slide-num' }] });
+/** A list of the headings that keeps itself up to date. */
+const Toc = TNode.create({
+  name: 'toc', group: 'block', atom: true, selectable: true,
+  addAttributes: () => ({ title: { default: '', parseHTML: (e: HTMLElement) => e.title, renderHTML: (a: any) => ({ title: a.title }) }, was: { default: null, rendered: false }, xml: { default: null, rendered: false } }),
+  parseHTML: () => [{ tag: 'div.toc' }],
+  renderHTML: ({ HTMLAttributes }) => ['div', { ...HTMLAttributes, class: 'toc' }],
+  addNodeView: () => ({ editor, node }) => {
+    const dom = document.createElement('div');
+    dom.className = 'toc';
+    let last = '';
+    const draw = () => { const h = tocHtml(headings(editor.getJSON() as any), node.attrs.title); if (h !== last) dom.innerHTML = last = h; };
+    dom.onclick = (e) => { const i = /#h-(\d+)$/.exec((e.target as HTMLElement).closest('a')?.getAttribute('href') ?? '')?.[1]; if (i) goHeading(editor, +i); };
+    draw(); editor.on('update', draw);
+    return { dom, ignoreMutation: () => true, destroy: () => { editor.off('update', draw); } };
+  },
+});
+/** Put the cursor in a heading, counted from the top. */
+export function goHeading(ed: Editor, i: number) {
+  let at = -1;
+  ed.state.doc.descendants((n, pos) => { if (n.type.name === 'heading' && i-- === 0) at = pos; return at < 0; });
+  if (at < 0) return;
+  ed.chain().focus(at + 1, { scrollIntoView: false }).run();
+  (ed.view.nodeDOM(at) as HTMLElement | null)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
 const cellAttrs = {
   background: { default: null, parseHTML: (e: HTMLElement) => e.style.backgroundColor || null, renderHTML: (a: any) => (a.background ? { style: `background-color: ${a.background}` } : {}) },
   props: hidden(),
@@ -86,5 +119,5 @@ export const extensions = [
   }).configure({ inline: true, allowBase64: true }),
   Table.configure({ resizable: true, cellMinWidth: 24 }),
   TableRow, TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellAttrs }; } }), TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellAttrs }; } }),
-  ParaFormat, raw('rawInline', true), raw('rawBlock', false), PageBreak, ChartNode,
+  ParaFormat, raw('rawInline', true), raw('rawBlock', false), PageBreak, ChartNode, Footnote, Toc, SlideNum,
 ];

@@ -2,7 +2,8 @@ import { generateJSON } from '@tiptap/core';
 import { marked } from 'marked';
 import { extensions } from '../doc/extensions';
 import { docOf, newDoc, p, type DocData, type Node } from '../types';
-import { fontStack, plainText, toHtml } from './rich';
+import { docHtml, headings, notes } from './docparts';
+import { fontStack, plainText } from './rich';
 import { esc } from './xml';
 import { decodeText } from './xlsx';
 
@@ -26,11 +27,13 @@ function plainTextList(n: Node, depth: number): string {
 }
 export const DOC_CSS = `table{border-collapse:collapse;margin:0 0 8pt}td{border:1px solid #bfbfbf;padding:4px 7px;vertical-align:top}p,h1,h2,h3,h4,h5,h6{margin:0 0 8pt}h1{font-size:20pt}h2{font-size:16pt}h3{font-size:13pt}h1,h2,h3{font-weight:400;color:#1f3a5f}img{max-width:100%}blockquote{margin:0 0 0 24pt;color:#444}td p{margin:0}`;
 export function writeHtml(d: DocData, title: string): Uint8Array {
-  return new TextEncoder().encode(`<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{max-width:48em;margin:2em auto;padding:0 1em;font:${d.defaults.size}pt/${Math.round(d.defaults.line * 120) / 100} ${fontStack(d.defaults.font)}}${DOC_CSS}</style></head><body>\n${toHtml(d.body)}\n</body></html>`);
+  return new TextEncoder().encode(`<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>${esc(title)}</title><style>body{max-width:48em;margin:2em auto;padding:0 1em;font:${d.defaults.size}pt/${Math.round(d.defaults.line * 120) / 100} ${fontStack(d.defaults.font)}}${DOC_CSS}</style></head><body>\n${docHtml(d.body)}\n</body></html>`);
 }
 export function writeMd(d: DocData): Uint8Array {
+  let fn = 0;
   const inline = (n: Node): string => (n.content ?? []).map((c) => {
     if (c.type === 'hardBreak') return '  \n';
+    if (c.type === 'footnote') return `[^${++fn}]`;
     if (c.type === 'image') return `![${c.attrs?.alt ?? ''}](${c.attrs?.src})`;
     if (c.type !== 'text') return c.attrs?.label ?? '';
     let t = c.text!.replace(/([\\`*_[\]<>#|])/g, '\\$1');
@@ -51,9 +54,10 @@ export function writeMd(d: DocData): Uint8Array {
       case 'codeBlock': return '```\n' + plainText(n) + '```\n\n';
       case 'horizontalRule': return '---\n\n';
       case 'table': { const rows = (n.content ?? []).map((r) => '| ' + (r.content ?? []).map((c) => (c.content ?? []).map(inline).join(' ').replace(/\n/g, ' ')).join(' | ') + ' |'); const w = n.content?.[0]?.content?.length ?? 1; rows.splice(1, 0, '|' + ' --- |'.repeat(w)); return rows.join('\n') + '\n\n'; }
+      case 'toc': return headings(d.body).map((h) => '  '.repeat(h.level - 1) + '- ' + h.text.replace(/([\\`*_[\]<>#|])/g, '\\$1')).join('\n') + '\n\n';
       case 'rawBlock': return n.attrs?.label ? n.attrs.label + '\n\n' : '';
       default: return inline(n) + '\n\n';
     }
   };
-  return new TextEncoder().encode((d.body.content ?? []).map((n) => block(n)).join('').trimEnd() + '\n');
+  return new TextEncoder().encode((d.body.content ?? []).map((n) => block(n)).join('').trimEnd() + '\n' + notes(d.body).map((t, i) => `\n[^${i + 1}]: ${t.replace(/\n/g, ' ')}\n`).join(''));
 }

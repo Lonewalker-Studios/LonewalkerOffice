@@ -14,7 +14,7 @@ import { FontsDialog } from './FontsDialog';
 import { host, type Picked } from './host';
 import { PrintView } from './PrintView';
 import { addRecent, clearDraft, dropRecent, loadDraft, recents, saveDraft, type Draft } from './store';
-import { ask, Asker, Btn, Item, Pop, tell } from './ui';
+import { ask, Asker, Btn, Dialogs, Item, Pop, tell } from './ui';
 
 export interface EditorApi { undo(): void; redo(): void; canUndo: boolean; canRedo: boolean }
 export interface EditorProps<T extends Data> { data: T; onChange: (d: T) => void; onApi: (a: EditorApi) => void }
@@ -109,9 +109,11 @@ export default function App() {
   const editPdf = async (r: Pdf) => {
     const made = await work('Converting', () => pdfToDoc(r, (n) => r.doc.numPages > 1 && setBusy(`Converting page ${n} of ${r.doc.numPages}`)));
     if (!made) return;
-    show({ project: { name: r.name, data: made.data, password: r.password, lossy: [] }, ext: 'lop' }, true);
+    show({ project: { name: r.name, data: made.data, password: r.password, lossy: [] }, ext: host.pdf ? 'pdf' : 'lop' }, true);
     if (!made.words) await tell('No text to edit', 'The pages of this PDF are pictures, such as scans, so they were added as pictures.');
   };
+  /** The PDF exactly as it was opened, for files that came from another app. */
+  const copyPdf = async (r: Pdf) => { const f = await work('Saving', async () => host.saveAs(`${r.name}.pdf`, await r.doc.getData())); if (f) { if (f.ref) addRecent({ name: f.name, ref: f.ref, kind: 'pdf' }); setToast('Saved'); } };
   const open = async () => { const f = await work('Opening', () => host.open()); if (f) await work('Opening', () => load(f)); };
   const openRecent = async (ref: string, name: string) => {
     const ok = await work('Opening', async () => { await load(await host.openRef(ref, name)); return true; });
@@ -141,6 +143,7 @@ export default function App() {
     if (!c) return true;
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     const kind = c.project.data.kind;
+    if (c.ext === 'pdf') return pdf();
     if (!c.ref) return saveAs(canWrite(c.ext) && !['html', 'htm', 'md', 'txt', 'csv', 'tsv'].includes(c.ext) ? c.ext : c.ext === 'lop' ? 'lop' : modern(kind));
     if (!canWrite(c.ext)) {
       const a = await ask({ title: `Save as .${modern(kind)}?`, body: `.${c.ext} is an older format that can be opened but not written. Your original file stays as it is.`, buttons: [{ label: 'Cancel', value: 'no' }, { label: `Save as .${modern(kind)}`, value: 'yes', primary: true }] });
@@ -173,17 +176,23 @@ export default function App() {
     return false;
   };
   const home = async () => { if (await mayLeave()) { clearTimeout(timer.current); setCur(null); setReader(null); setDirty(false); setDraft(null); } };
-  const pdf = async () => {
-    const p = project();
+  const pdf = async (): Promise<boolean> => {
+    const p = project(), at = data.current;
     setCur((c) => c && { ...c, project: p }); // refresh what PrintView renders
     setPrinting(true);
     await new Promise((r) => setTimeout(r, 150));
     setBusy('Making the PDF');
-    try { if (await host.pdf!(`${p.name}.pdf`) && host.kind !== 'web') setToast(p.password ? 'PDF saved without the password' : 'PDF saved'); } catch (e) { await tell("Couldn't make the PDF", msg(e)); } finally { setPrinting(false); setBusy(''); }
+    try {
+      if (!(await host.pdf!(`${p.name}.pdf`)) || host.kind === 'web') return false;
+      setToast(p.password ? 'PDF saved without the password' : 'PDF saved');
+      // A PDF being edited is safe once it is a PDF again; anything else still needs saving in its own format.
+      if (curRef.current?.ext === 'pdf' && data.current === at) { clearTimeout(timer.current); dirtyRef.current = false; setDirty(false); clearDraft(); }
+      return true;
+    } catch (e) { await tell("Couldn't make the PDF", msg(e)); return false; } finally { setPrinting(false); setBusy(''); }
   };
 
   const fns = useRef({ save, home, mayLeave, load, open });
-  fns.current = { save, home, mayLeave, load, open };
+  fns.current = { save: !cur && reader ? async () => { await copyPdf(reader); return true; } : save, home, mayLeave, load, open };
   useEffect(() => {
     host.onOpenFile(async (f) => { if (!curRef.current || (await fns.current.mayLeave())) await work('Opening', () => fns.current.load(f)); });
     host.onBack(() => { const v = document.querySelector('.present'); v ? document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) : fns.current.home(); });
@@ -209,7 +218,7 @@ export default function App() {
             <span className="grow" />
             <Btn icon={Undo2} label="Undo" disabled={!api?.canUndo} onClick={() => api?.undo()} />
             <Btn icon={Redo2} label="Redo" disabled={!api?.canRedo} onClick={() => api?.redo()} />
-            <button type="button" className="big primary save" aria-label={dirty || !cur.ref ? 'Save' : 'Saved'} disabled={!!busy} onClick={save}><Save size={17} /><span>{dirty || !cur.ref ? 'Save' : 'Saved'}</span></button>
+            <button type="button" className="big primary save" aria-label={cur.ext === 'pdf' ? 'Save PDF' : dirty || !cur.ref ? 'Save' : 'Saved'} disabled={!!busy} onClick={save}><Save size={17} /><span>{cur.ext === 'pdf' ? 'Save PDF' : dirty || !cur.ref ? 'Save' : 'Saved'}</span></button>
             <Pop icon={MoreVertical} label="More">
               {(close) => (
                 <>
@@ -225,7 +234,7 @@ export default function App() {
           {cur.project.data.kind === 'slides' && <SlidesEditor key={cur.key} data={cur.project.data} onChange={change} onApi={setApi} />}
         </div>
       ) : reader ? (
-        <PdfView pdf={reader} onHome={home} onEdit={() => editPdf(reader)} />
+        <PdfView pdf={reader} onHome={home} onSave={() => copyPdf(reader)} onEdit={() => editPdf(reader)} />
       ) : (
         <Home create={create} open={open} openRecent={openRecent} draft={draft} restore={() => restore(draft!)} discard={() => { clearDraft(); setDraft(null); }} />
       )}
@@ -233,6 +242,7 @@ export default function App() {
       {busy && <div className="veil"><div className="busy" role="status">{busy}…</div></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
       <ChartAsker />
+      <Dialogs />
       <FontsDialog />
       <Asker />
     </>

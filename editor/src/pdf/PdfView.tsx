@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronDown, ChevronUp, Minus, PenLine, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Minus, PenLine, Plus, Save, Search, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { host } from '../app/host';
 import { Btn, Sep } from '../app/ui';
@@ -79,7 +79,7 @@ const Page = memo(function Page({ pdf, n, size, scale, hits, hit, setSize, go }:
   );
 });
 
-export default function PdfView({ pdf, onHome, onEdit }: { pdf: Pdf; onHome: () => void; onEdit: () => void }) {
+export default function PdfView({ pdf, onHome, onSave, onEdit }: { pdf: Pdf; onHome: () => void; onSave: () => void; onEdit: () => void }) {
   const count = pdf.doc.numPages, box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null);
   const [sizes, setSizes] = useState<Record<number, Size>>({}), [width, setWidth] = useState(0), [zoom, setZoom] = useState(1), [at, setAt] = useState(1), [typed, setTyped] = useState<string | null>(null);
   const [finding, setFinding] = useState(false), [query, setQuery] = useState(''), [hits, setHits] = useState<Hit[]>([]), [cur, setCur] = useState(0), [looked, setLooked] = useState(false);
@@ -177,6 +177,7 @@ export default function PdfView({ pdf, onHome, onEdit }: { pdf: Pdf; onHome: () 
         <span className="name pdf-name" title={pdf.name}>{pdf.name}</span>
         <span className="ext pdf-ext">.pdf</span>
         <span className="grow" />
+        <button type="button" className="big save" aria-label="Save a copy" onClick={onSave}><Save size={16} /><span>Save a copy</span></button>
         <button type="button" className="big primary" onClick={onEdit}><PenLine size={16} /> Edit as document</button>
       </header>
       <nav className="tools" aria-label="Reading">
